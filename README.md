@@ -1,6 +1,10 @@
 # Dakiya
 
+[![verify](https://github.com/dhruvtiwari01/dakiya/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/dhruvtiwari01/dakiya/actions/workflows/verify.yml)
+
 Dakiya is a webhook delivery platform built with Java 21, Spring Boot, PostgreSQL, and Redis.
+
+Default passwords in local config are for development only.
 
 ## Stage 1 local setup
 
