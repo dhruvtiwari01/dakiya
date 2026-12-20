@@ -1,0 +1,30 @@
+spring:
+  datasource:
+    url: ${DAKIYA_DATABASE_URL:jdbc:postgresql://localhost:5432/dakiya}
+    username: ${DAKIYA_DATABASE_USER:dakiya}
+    password: ${DAKIYA_DATABASE_PASSWORD:dakiya}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+  data:
+    redis:
+      url: ${DAKIYA_REDIS_URL:redis://localhost:6379}
+  threads:
+    virtual:
+      enabled: true
+server:
+  shutdown: graceful
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+dakiya:
+  encryption-key: ${DAKIYA_ENCRYPTION_KEY:}
+  allow-http-endpoints: ${DAKIYA_ALLOW_HTTP_ENDPOINTS:false}
