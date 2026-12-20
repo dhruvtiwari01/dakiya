@@ -1,0 +1,12 @@
+# Dakiya design decisions
+
+## Stage 1 — foundation, endpoints, and events
+
+- PostgreSQL is the source of truth; Flyway owns schema changes and Hibernate only validates the schema.
+- API keys are 256 random bits and only their SHA-256 hashes are stored. The plaintext is returned once at tenant creation.
+- Endpoint secrets use AES-256-GCM with a fresh 96-bit nonce per ciphertext. The 32-byte key is base64 configured through `DAKIYA_ENCRYPTION_KEY`.
+- Tenant context is established by the API-key filter and every endpoint/event query includes the tenant id.
+- Event idempotency is unique per tenant. Repeated submissions return the original event id and do not create duplicate deliveries; the first accepted payload wins.
+- A delivery row is created for each endpoint enabled at event acceptance time.
+- Endpoint URL validation blocks local and special-use address ranges at registration. The HTTP client must repeat DNS/address validation immediately before connection in Stage 2; DNS pinning is needed to close rebinding races.
+- Tenant creation is an open bootstrap endpoint in this stage. A production deployment must place tenant provisioning behind an operator-controlled boundary before exposing it publicly.
