@@ -2,7 +2,7 @@ spring:
   datasource:
     url: ${DAKIYA_DATABASE_URL:jdbc:postgresql://localhost:5432/dakiya}
     username: ${DAKIYA_DATABASE_USER:dakiya}
-    password: ${DAKIYA_DATABASE_PASSWORD:dakiya}
+    password: ${DAKIYA_DATABASE_PASSWORD}
   jpa:
     open-in-view: false
     hibernate:
