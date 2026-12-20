@@ -22,3 +22,9 @@
 1. **Why store only a hash of an API key?** A database leak then does not directly reveal usable credentials; the random key has enough entropy to resist brute force.
 2. **Why use AES-GCM for endpoint secrets?** It encrypts and authenticates the data, so tampering is detected as well as plaintext being hidden.
 3. **How does event idempotency work during concurrent requests?** PostgreSQL’s unique `(tenant_id, idempotency_key)` constraint picks one insert; all callers then read and return the same event id, while only the winning insert creates deliveries.
+
+### CI follow-up
+
+- Initial master run `50647745730` and Stage 1 tag run `50647768991` both failed before the integration tests could start. Testcontainers 1.20.6 used Docker API 1.32, which the GitHub runner daemon rejected because it requires at least API 1.40.
+- Upgraded the Testcontainers BOM to 1.21.4 in `pom.xml`. The follow-up master run `50648041662` completed successfully, including the Testcontainers integration tests.
+- No tests were removed, skipped, or weakened.
