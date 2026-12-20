@@ -10,3 +10,4 @@
 - A delivery row is created for each endpoint enabled at event acceptance time.
 - Endpoint URL validation blocks local and special-use address ranges at registration. The HTTP client must repeat DNS/address validation immediately before connection in Stage 2; DNS pinning is needed to close rebinding races.
 - Tenant creation is an open bootstrap endpoint in this stage. A production deployment must place tenant provisioning behind an operator-controlled boundary before exposing it publicly.
+- The Maven project and Java sources live in `backend/`; Compose infrastructure and repository-level documentation stay at the root.

@@ -1,3 +1,4 @@
+# Infrastructure stays at the repository root; the Spring Boot module is in ./backend.
 services:
   postgres:
     image: postgres:16-alpine

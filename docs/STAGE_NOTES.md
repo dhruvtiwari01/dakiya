@@ -26,5 +26,5 @@
 ### CI follow-up
 
 - Initial master run `50647745730` and Stage 1 tag run `50647768991` both failed before the integration tests could start. Testcontainers 1.20.6 used Docker API 1.32, which the GitHub runner daemon rejected because it requires at least API 1.40.
-- Upgraded the Testcontainers BOM to 1.21.4 in `pom.xml`. The follow-up master run `50648041662` completed successfully, including the Testcontainers integration tests.
+- Upgraded the Testcontainers BOM to 1.21.4 in `backend/pom.xml`. The follow-up master run `50648041662` completed successfully, including the Testcontainers integration tests.
 - No tests were removed, skipped, or weakened.
