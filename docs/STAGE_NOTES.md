@@ -38,7 +38,7 @@
 - Added non-redirecting HTTP delivery with connect/read timeouts, capped generic attempt messages, and no stored response body.
 - Added DNS validation in OkHttp's resolver so the validated address list is the one used by the socket connection. Private and link-local ranges stay blocked; loopback requires the explicit local setting.
 - Added exponential retry delays with positive jitter, configurable maximum attempts, `DEAD` state, lease recovery after crashes, worker/API profiles, and HTTP 409 for changed payloads under a reused idempotency key.
-- Tests written and executed by GitHub Actions; run `50844330929` passed. They were not executed locally.
+- Tests written and executed by GitHub Actions; run `50844330929` passed with 16 tests, 0 failures, 0 errors, and 0 skips. They were not executed locally.
 
 ### Five key design decisions
 

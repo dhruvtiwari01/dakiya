@@ -21,6 +21,17 @@ Tests use PostgreSQL Testcontainers and need Docker. From `backend/`, run `./mvn
 
 The API profile is active by default. From `backend/`, start a worker-only process with `SPRING_PROFILES_ACTIVE=worker ./mvnw spring-boot:run` (Windows PowerShell: `$env:SPRING_PROFILES_ACTIVE='worker'; .\mvnw.cmd spring-boot:run`). For a combined process, activate `api,worker`. Local HTTP and loopback endpoints are rejected unless `DAKIYA_ALLOW_HTTP_ENDPOINTS` and `DAKIYA_ALLOW_LOCAL_ENDPOINTS` are explicitly enabled for local testing.
 
-## Current scope
+## Stage 2 — done
 
-Stage 1 provides tenant and API-key setup, endpoint management, and idempotent event ingestion. Stage 2 adds delivery workers, attempts, retries, and lease recovery. Later stages add the other features described in the project plan.
+- Claims ready deliveries with PostgreSQL `FOR UPDATE SKIP LOCKED`, records an attempt, and commits before making the HTTP request.
+- Sends deliveries on virtual threads with connect/read timeouts and redirects disabled. DNS results are revalidated at connection time; local endpoints require explicit development settings.
+- Records status, latency, and error type for each attempt. Receiver response bodies are not stored.
+- Retries failures with exponential backoff and jitter, marks exhausted deliveries `DEAD`, and recovers expired worker leases.
+- Returns HTTP 409 when a tenant reuses an idempotency key with different JSON payload content.
+- The GitHub Actions suite ran 16 tests with no failures, errors, or skips.
+
+## What's next
+
+- Stage 3: signed requests, attempt query APIs, dead-letter listing, and replay.
+- Stage 4: endpoint circuit breakers, rate limiting, and ordering by key.
+- Later stages: tenant fairness, adaptive concurrency, secret rotation, quarantine, dry-run replay, receiver library, metrics, dashboard, demo receiver, and CI/documentation refinements.
