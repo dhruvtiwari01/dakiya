@@ -1,0 +1,69 @@
+package dev.dakiya.delivery;
+
+import com.sun.net.httpserver.HttpServer;
+import dev.dakiya.endpoint.EndpointUrlValidator;
+import java.net.InetSocketAddress;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+class DeliverySenderTest {
+    @Test
+    void readTimeoutIsRecordedWithoutKeepingResponseBody() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/slow", exchange -> {
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                exchange.close();
+                return;
+            }
+            byte[] body = new byte[1024 * 1024];
+            exchange.sendResponseHeaders(200, body.length);
+            try (var output = exchange.getResponseBody()) { output.write(body); }
+        });
+        server.start();
+        try {
+            DeliverySender sender = new DeliverySender(new EndpointUrlValidator(true, true), 100, 50);
+            DeliveryResult result = sender.send(claim("http://127.0.0.1:" + server.getAddress().getPort() + "/slow"));
+            assertNull(result.statusCode());
+            assertEquals("TIMEOUT", result.errorType());
+            assertTrue(result.errorMessage().length() < 100);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void redirectIsNotFollowed() throws Exception {
+        AtomicInteger redirectedCalls = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/redirect", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            exchange.getResponseHeaders().add("Location", "/target");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+        server.createContext("/target", exchange -> {
+            redirectedCalls.incrementAndGet();
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            DeliverySender sender = new DeliverySender(new EndpointUrlValidator(true, true), 500, 500);
+            DeliveryResult result = sender.send(claim("http://127.0.0.1:" + server.getAddress().getPort() + "/redirect"));
+            assertEquals(302, result.statusCode());
+            assertEquals("HTTP_REDIRECT", result.errorType());
+            assertEquals(0, redirectedCalls.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private ClaimedDelivery claim(String url) {
+        return new ClaimedDelivery(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 1, url, "test", "{}");
+    }
+}

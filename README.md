@@ -17,6 +17,10 @@ The first `POST /api/tenants` call creates a tenant and returns an API key once.
 
 Tests use PostgreSQL Testcontainers and need Docker. From `backend/`, run `./mvnw verify` (Windows: `mvnw.cmd verify`).
 
+## Stage 2 worker
+
+The API profile is active by default. From `backend/`, start a worker-only process with `SPRING_PROFILES_ACTIVE=worker ./mvnw spring-boot:run` (Windows PowerShell: `$env:SPRING_PROFILES_ACTIVE='worker'; .\mvnw.cmd spring-boot:run`). For a combined process, activate `api,worker`. Local HTTP and loopback endpoints are rejected unless `DAKIYA_ALLOW_HTTP_ENDPOINTS` and `DAKIYA_ALLOW_LOCAL_ENDPOINTS` are explicitly enabled for local testing.
+
 ## Current scope
 
-Stage 1 provides tenant and API-key setup, endpoint management, and idempotent event ingestion. Later stages add delivery workers and the other features described in the project plan.
+Stage 1 provides tenant and API-key setup, endpoint management, and idempotent event ingestion. Stage 2 adds delivery workers, attempts, retries, and lease recovery. Later stages add the other features described in the project plan.

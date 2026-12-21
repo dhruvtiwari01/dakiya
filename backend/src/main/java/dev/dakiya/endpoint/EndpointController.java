@@ -6,8 +6,10 @@ import jakarta.validation.constraints.*;
 import java.util.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.context.annotation.Profile;
 
 @RestController @RequestMapping("/api/endpoints")
+@Profile("api")
 public class EndpointController {
     private final EndpointService service;
     public EndpointController(EndpointService service){this.service=service;}

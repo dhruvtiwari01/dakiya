@@ -1,4 +1,6 @@
 spring:
+  profiles:
+    default: api
   datasource:
     url: ${DAKIYA_DATABASE_URL:jdbc:postgresql://localhost:5432/dakiya}
     username: ${DAKIYA_DATABASE_USER:dakiya}
@@ -28,3 +30,14 @@ springdoc:
 dakiya:
   encryption-key: ${DAKIYA_ENCRYPTION_KEY:}
   allow-http-endpoints: ${DAKIYA_ALLOW_HTTP_ENDPOINTS:false}
+  allow-local-endpoints: ${DAKIYA_ALLOW_LOCAL_ENDPOINTS:false}
+  worker:
+    poll-interval-ms: ${DAKIYA_WORKER_POLL_INTERVAL_MS:1000}
+    batch-size: ${DAKIYA_WORKER_BATCH_SIZE:10}
+    connect-timeout-ms: ${DAKIYA_WORKER_CONNECT_TIMEOUT_MS:3000}
+    read-timeout-ms: ${DAKIYA_WORKER_READ_TIMEOUT_MS:10000}
+    lease-timeout-ms: ${DAKIYA_WORKER_LEASE_TIMEOUT_MS:120000}
+    max-attempts: ${DAKIYA_WORKER_MAX_ATTEMPTS:5}
+    retry-base-delay-ms: ${DAKIYA_WORKER_RETRY_BASE_DELAY_MS:1000}
+    retry-max-delay-ms: ${DAKIYA_WORKER_RETRY_MAX_DELAY_MS:60000}
+    retry-jitter-percent: ${DAKIYA_WORKER_RETRY_JITTER_PERCENT:20}

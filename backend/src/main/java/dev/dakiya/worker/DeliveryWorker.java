@@ -1,0 +1,64 @@
+package dev.dakiya.worker;
+
+import dev.dakiya.delivery.ClaimedDelivery;
+import dev.dakiya.delivery.DeliveryQueue;
+import dev.dakiya.delivery.DeliveryResult;
+import dev.dakiya.delivery.DeliverySender;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+@Service
+public class DeliveryWorker {
+    private final DeliveryQueue queue;
+    private final DeliverySender sender;
+    private final RetryBackoff retryBackoff;
+    private final int batchSize;
+
+    public DeliveryWorker(
+            DeliveryQueue queue,
+            DeliverySender sender,
+            RetryBackoff retryBackoff,
+            @Value("${dakiya.worker.batch-size:10}") int batchSize) {
+        if (batchSize < 1) throw new IllegalArgumentException("Worker batch size must be positive");
+        this.queue = queue;
+        this.sender = sender;
+        this.retryBackoff = retryBackoff;
+        this.batchSize = batchSize;
+    }
+
+    public int runBatch() {
+        List<ClaimedDelivery> claimed = queue.claimBatch(batchSize);
+        if (claimed.isEmpty()) return 0;
+
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<?>> tasks = new ArrayList<>(claimed.size());
+            for (ClaimedDelivery delivery : claimed) tasks.add(executor.submit(() -> deliver(delivery)));
+            for (Future<?> task : tasks) {
+                try {
+                    task.get();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Worker batch was interrupted", e);
+                } catch (ExecutionException e) {
+                    throw new IllegalStateException("Delivery processing failed", e.getCause());
+                }
+            }
+        }
+        return claimed.size();
+    }
+
+    private void deliver(ClaimedDelivery delivery) {
+        DeliveryResult result = sender.send(delivery);
+        Instant retryAt = result.succeeded()
+                ? null
+                : Instant.now().plus(retryBackoff.delayForAttempt(delivery.attemptNumber()));
+        queue.recordResult(delivery, result, retryAt);
+    }
+}

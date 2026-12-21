@@ -8,8 +8,10 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.context.annotation.Profile;
 
 @RestController @RequestMapping("/api/events")
+@Profile("api")
 public class EventController {
     private final EventService service;
     public EventController(EventService service) { this.service=service; }
