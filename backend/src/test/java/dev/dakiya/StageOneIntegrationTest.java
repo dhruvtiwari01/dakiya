@@ -27,6 +27,7 @@ class StageOneIntegrationTest {
         registry.add("spring.datasource.username",POSTGRES::getUsername);
         registry.add("spring.datasource.password",POSTGRES::getPassword);
         registry.add("dakiya.encryption-key",()->Base64.getEncoder().encodeToString(new byte[32]));
+        registry.add("dakiya.allow-local-endpoints",()->true);
     }
     @Autowired ApiKeyService apiKeys;
     @Autowired EndpointService endpoints;
@@ -63,6 +64,14 @@ class StageOneIntegrationTest {
         assertFalse(first.duplicate()); assertTrue(second.duplicate());
         assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM events WHERE tenant_id = ?",Integer.class,tenant.id()));
         assertEquals(2,jdbc.queryForObject("SELECT count(*) FROM deliveries WHERE event_id = ?",Integer.class,first.eventId()));
+    }
+
+    @Test void reusingIdempotencyKeyWithDifferentPayloadConflicts() throws Exception {
+        var tenant=apiKeys.createTenant("Conflict owner");
+        events.accept(tenant.id(),"same-key","order.created",null,mapper.readTree("{\"order\":17}"));
+        assertThrows(dev.dakiya.event.IdempotencyConflictException.class,
+                () -> events.accept(tenant.id(),"same-key","order.created",null,mapper.readTree("{\"order\":18}")));
+        assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM events WHERE tenant_id = ?",Integer.class,tenant.id()));
     }
 
     @Test void eventFanoutIncludesOnlyEnabledEndpoints() throws Exception {
