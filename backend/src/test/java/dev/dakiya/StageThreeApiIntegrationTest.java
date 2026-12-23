@@ -2,7 +2,7 @@ package dev.dakiya;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
-import dev.dakiya.delivery.DeliveryWorker;
+import dev.dakiya.worker.DeliveryWorker;
 import dev.dakiya.endpoint.EndpointService;
 import dev.dakiya.event.EventService;
 import dev.dakiya.tenant.ApiKeyService;
