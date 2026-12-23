@@ -139,9 +139,10 @@ class StageThreeApiIntegrationTest {
     void bulkReplayFiltersTenantAndRespectsConfiguredMaximum() throws Exception {
         var tenant = apiKeys.createTenant("Bulk replay tenant");
         var receiver = startReceiver();
-        DeadDelivery first = createDeadDelivery(tenant.id(), receiver.url(), "invoice.issued");
-        createDeadDelivery(tenant.id(), receiver.url(), "invoice.issued");
-        createDeadDelivery(tenant.id(), receiver.url(), "invoice.issued");
+        var endpoint = endpoints.create(tenant.id(), receiver.url(), "Bulk replay receiver");
+        DeadDelivery first = createDeadDelivery(tenant.id(), endpoint.id(), "invoice.issued");
+        createDeadDelivery(tenant.id(), endpoint.id(), "invoice.issued");
+        createDeadDelivery(tenant.id(), endpoint.id(), "invoice.issued");
         Instant from = Instant.now().minusSeconds(60);
         Instant to = Instant.now().plusSeconds(60);
         String auth = bearer(tenant.apiKey());
@@ -172,14 +173,18 @@ class StageThreeApiIntegrationTest {
 
     private DeadDelivery createDeadDelivery(UUID tenantId, String endpointUrl, String eventType) throws Exception {
         var endpoint = endpoints.create(tenantId, endpointUrl, "Stage 3 receiver");
+        return createDeadDelivery(tenantId, endpoint.id(), eventType);
+    }
+
+    private DeadDelivery createDeadDelivery(UUID tenantId, UUID endpointId, String eventType) throws Exception {
         var event = events.accept(tenantId, "stage3-" + UUID.randomUUID(), eventType, null, mapper.readTree("{\"amount\":12}"));
-        UUID deliveryId = jdbc.queryForObject("SELECT id FROM deliveries WHERE event_id = ? AND endpoint_id = ?", UUID.class, event.eventId(), endpoint.id());
+        UUID deliveryId = jdbc.queryForObject("SELECT id FROM deliveries WHERE event_id = ? AND endpoint_id = ?", UUID.class, event.eventId(), endpointId);
         jdbc.update("UPDATE deliveries SET status = 'DEAD', attempt_count = 1, completed_at = now() WHERE id = ?", deliveryId);
         jdbc.update("""
                 INSERT INTO delivery_attempts (id, delivery_id, attempt_number, started_at, finished_at, status_code, latency_ms, error_type)
                 VALUES (?, ?, 1, now() - interval '20 milliseconds', now(), 500, 20, 'HTTP_5XX')
                 """, UUID.randomUUID(), deliveryId);
-        return new DeadDelivery(deliveryId, event.eventId(), endpoint.id());
+        return new DeadDelivery(deliveryId, event.eventId(), endpointId);
     }
 
     private Receiver startReceiver() throws Exception {
