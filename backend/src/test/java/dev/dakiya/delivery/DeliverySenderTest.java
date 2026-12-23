@@ -2,6 +2,9 @@ package dev.dakiya.delivery;
 
 import com.sun.net.httpserver.HttpServer;
 import dev.dakiya.endpoint.EndpointUrlValidator;
+import dev.dakiya.endpoint.SecretCipher;
+import dev.dakiya.signing.HmacSigner;
+import java.util.Base64;
 import java.net.InetSocketAddress;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -26,7 +29,7 @@ class DeliverySenderTest {
         });
         server.start();
         try {
-            DeliverySender sender = new DeliverySender(new EndpointUrlValidator(true, true), 100, 50);
+            DeliverySender sender = sender(100, 50);
             DeliveryResult result = sender.send(claim("http://127.0.0.1:" + server.getAddress().getPort() + "/slow"));
             assertNull(result.statusCode());
             assertEquals("TIMEOUT", result.errorType());
@@ -53,7 +56,7 @@ class DeliverySenderTest {
         });
         server.start();
         try {
-            DeliverySender sender = new DeliverySender(new EndpointUrlValidator(true, true), 500, 500);
+            DeliverySender sender = sender(500, 500);
             DeliveryResult result = sender.send(claim("http://127.0.0.1:" + server.getAddress().getPort() + "/redirect"));
             assertEquals(302, result.statusCode());
             assertEquals("HTTP_REDIRECT", result.errorType());
@@ -64,6 +67,13 @@ class DeliverySenderTest {
     }
 
     private ClaimedDelivery claim(String url) {
-        return new ClaimedDelivery(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 1, url, "test", "{}");
+        return new ClaimedDelivery(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                new SecretCipher(Base64.getEncoder().encodeToString(new byte[32])).encrypt("test secret"), 1, url, "test", "{}");
+    }
+
+    private DeliverySender sender(long connectTimeoutMs, long readTimeoutMs) {
+        return new DeliverySender(new EndpointUrlValidator(true, true),
+                new SecretCipher(Base64.getEncoder().encodeToString(new byte[32])), new HmacSigner(300),
+                connectTimeoutMs, readTimeoutMs);
     }
 }

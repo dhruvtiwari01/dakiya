@@ -31,6 +31,11 @@ dakiya:
   encryption-key: ${DAKIYA_ENCRYPTION_KEY:}
   allow-http-endpoints: ${DAKIYA_ALLOW_HTTP_ENDPOINTS:false}
   allow-local-endpoints: ${DAKIYA_ALLOW_LOCAL_ENDPOINTS:false}
+  signing:
+    timestamp-tolerance-seconds: ${DAKIYA_SIGNING_TIMESTAMP_TOLERANCE_SECONDS:300}
+  replay:
+    cooldown-seconds: ${DAKIYA_REPLAY_COOLDOWN_SECONDS:60}
+    max-batch-size: ${DAKIYA_REPLAY_MAX_BATCH_SIZE:100}
   worker:
     poll-interval-ms: ${DAKIYA_WORKER_POLL_INTERVAL_MS:1000}
     batch-size: ${DAKIYA_WORKER_BATCH_SIZE:10}

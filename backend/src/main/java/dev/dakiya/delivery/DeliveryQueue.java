@@ -67,7 +67,12 @@ public class DeliveryQueue {
                 RETURNING delivery_id
             )
             SELECT c.id, c.event_id, c.endpoint_id, c.lease_token, c.attempt_count,
-                   ep.url, e.event_type, e.payload::text AS payload
+                   ep.url, e.event_type, e.payload::text AS payload,
+                   (SELECT es.encrypted_secret
+                    FROM endpoint_secrets es
+                    WHERE es.endpoint_id = ep.id
+                    ORDER BY es.created_at DESC
+                    LIMIT 1) AS encrypted_endpoint_secret
             FROM claimed c
             JOIN attempts a ON a.delivery_id = c.id
             JOIN endpoints ep ON ep.id = c.endpoint_id
@@ -97,6 +102,7 @@ public class DeliveryQueue {
                 rs.getObject("event_id", UUID.class),
                 rs.getObject("endpoint_id", UUID.class),
                 rs.getObject("lease_token", UUID.class),
+                rs.getBytes("encrypted_endpoint_secret"),
                 rs.getInt("attempt_count"),
                 rs.getString("url"),
                 rs.getString("event_type"),

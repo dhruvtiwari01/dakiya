@@ -32,13 +32,13 @@ public class SecretCipher {
             return ByteBuffer.allocate(nonce.length + encrypted.length).put(nonce).put(encrypted).array();
         } catch (Exception e) { throw new IllegalStateException("Could not encrypt endpoint secret", e); }
     }
-    public String decrypt(byte[] stored) {
+    public byte[] decryptBytes(byte[] stored) {
         try {
             ByteBuffer data = ByteBuffer.wrap(stored); byte[] nonce = new byte[NONCE_BYTES]; data.get(nonce);
             byte[] encrypted = new byte[data.remaining()]; data.get(encrypted);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, nonce));
-            return new String(cipher.doFinal(encrypted), StandardCharsets.UTF_8);
+            return cipher.doFinal(encrypted);
         } catch (Exception e) { throw new IllegalStateException("Could not decrypt endpoint secret", e); }
     }
 }

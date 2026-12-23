@@ -1,6 +1,10 @@
 package dev.dakiya.delivery;
 
 import dev.dakiya.endpoint.EndpointUrlValidator;
+import dev.dakiya.endpoint.SecretCipher;
+import dev.dakiya.signing.HmacSigner;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
@@ -21,14 +25,20 @@ import org.springframework.stereotype.Component;
 public class DeliverySender {
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
     private final EndpointUrlValidator urlValidator;
+    private final SecretCipher secretCipher;
+    private final HmacSigner signer;
     private final OkHttpClient client;
 
     public DeliverySender(
             EndpointUrlValidator urlValidator,
+            SecretCipher secretCipher,
+            HmacSigner signer,
             @Value("${dakiya.worker.connect-timeout-ms:3000}") long connectTimeoutMs,
             @Value("${dakiya.worker.read-timeout-ms:10000}") long readTimeoutMs) {
         if (connectTimeoutMs < 1 || readTimeoutMs < 1) throw new IllegalArgumentException("HTTP timeouts must be positive");
         this.urlValidator = urlValidator;
+        this.secretCipher = secretCipher;
+        this.signer = signer;
         Dns validatingDns = hostname -> {
             try {
                 // OkHttp uses this exact validated address list for the socket connection.
@@ -52,12 +62,22 @@ public class DeliverySender {
         long startedAt = System.nanoTime();
         try {
             URI uri = urlValidator.validate(delivery.endpointUrl());
+            byte[] body = delivery.payload().getBytes(StandardCharsets.UTF_8);
+            String timestamp = Long.toString(java.time.Instant.now().getEpochSecond());
+            byte[] secret = secretCipher.decryptBytes(delivery.encryptedEndpointSecret());
+            String signature;
+            try {
+                signature = signer.sign(secret, timestamp, body);
+            } finally {
+                Arrays.fill(secret, (byte) 0);
+            }
             Request request = new Request.Builder()
                     .url(uri.toURL())
                     .header("Content-Type", "application/json")
-                    .header("X-Dakiya-Event-Id", delivery.eventId().toString())
-                    .header("X-Dakiya-Event-Type", delivery.eventType())
-                    .post(RequestBody.create(delivery.payload(), JSON))
+                    .header("Dakiya-Event-Id", delivery.eventId().toString())
+                    .header("Dakiya-Timestamp", timestamp)
+                    .header("Dakiya-Signature", signature)
+                    .post(RequestBody.create(body, JSON))
                     .build();
             try (Response response = client.newCall(request).execute()) {
                 int status = response.code();

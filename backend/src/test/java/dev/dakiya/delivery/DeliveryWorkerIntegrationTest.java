@@ -6,6 +6,7 @@ import dev.dakiya.endpoint.EndpointService;
 import dev.dakiya.event.EventService;
 import dev.dakiya.tenant.ApiKeyService;
 import dev.dakiya.worker.DeliveryWorker;
+import dev.dakiya.signing.HmacSigner;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -18,6 +19,8 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.UUID;
+import java.time.Instant;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -56,6 +59,7 @@ class DeliveryWorkerIntegrationTest {
     @Autowired EventService events;
     @Autowired DeliveryQueue queue;
     @Autowired DeliveryWorker worker;
+    @Autowired HmacSigner signer;
     @Autowired ObjectMapper mapper;
     @Autowired JdbcTemplate jdbc;
     private final List<HttpServer> servers = new ArrayList<>();
@@ -74,6 +78,12 @@ class DeliveryWorkerIntegrationTest {
 
         assertEquals(1, worker.runBatch());
         assertEquals(1, receiver.calls().get());
+        assertEquals(delivery.eventId().toString(), receiver.eventId().get());
+        assertNotNull(receiver.timestamp().get());
+        assertTrue(receiver.signature().get().startsWith("v1="));
+        byte[] secret = delivery.signingSecret().getBytes(StandardCharsets.UTF_8);
+        assertTrue(signer.verify(secret, receiver.timestamp().get(), receiver.body().get().getBytes(StandardCharsets.UTF_8),
+                receiver.signature().get(), Instant.ofEpochSecond(Long.parseLong(receiver.timestamp().get()))));
         assertEquals("SUCCEEDED", deliveryStatus(delivery.deliveryId()));
         assertEquals(1, attemptCount(delivery.deliveryId()));
         assertEquals(200, jdbc.queryForObject("SELECT status_code FROM delivery_attempts WHERE delivery_id = ?", Integer.class, delivery.deliveryId()));
@@ -157,15 +167,22 @@ class DeliveryWorkerIntegrationTest {
         var endpoint = endpoints.create(tenant.id(), endpointUrl, "test receiver");
         var accepted = events.accept(tenant.id(), "key-" + System.nanoTime(), "test.event", null, mapper.readTree("{\"value\":1}"));
         UUID deliveryId = jdbc.queryForObject("SELECT id FROM deliveries WHERE event_id = ? AND endpoint_id = ?", UUID.class, accepted.eventId(), endpoint.id());
-        return new CreatedDelivery(deliveryId);
+        return new CreatedDelivery(deliveryId, accepted.eventId(), endpoint.signingSecret());
     }
 
     private Receiver receiver(int statusCode, long delayMs) throws Exception {
         AtomicInteger calls = new AtomicInteger();
+        AtomicReference<String> eventId = new AtomicReference<>();
+        AtomicReference<String> timestamp = new AtomicReference<>();
+        AtomicReference<String> signature = new AtomicReference<>();
+        AtomicReference<String> body = new AtomicReference<>();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/hook", exchange -> {
             calls.incrementAndGet();
-            exchange.getRequestBody().readAllBytes();
+            eventId.set(exchange.getRequestHeaders().getFirst("Dakiya-Event-Id"));
+            timestamp.set(exchange.getRequestHeaders().getFirst("Dakiya-Timestamp"));
+            signature.set(exchange.getRequestHeaders().getFirst("Dakiya-Signature"));
+            body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             if (delayMs > 0) {
                 try {
                     Thread.sleep(delayMs);
@@ -181,7 +198,7 @@ class DeliveryWorkerIntegrationTest {
         });
         server.start();
         servers.add(server);
-        return new Receiver("http://127.0.0.1:" + server.getAddress().getPort() + "/hook", calls);
+        return new Receiver("http://127.0.0.1:" + server.getAddress().getPort() + "/hook", calls, eventId, timestamp, signature, body);
     }
 
     private void awaitDeliveryDue(UUID deliveryId) throws Exception {
@@ -199,6 +216,7 @@ class DeliveryWorkerIntegrationTest {
         return jdbc.queryForObject("SELECT attempt_count FROM deliveries WHERE id = ?", Integer.class, id);
     }
 
-    private record Receiver(String url, AtomicInteger calls) { }
-    private record CreatedDelivery(UUID deliveryId) { }
+    private record Receiver(String url, AtomicInteger calls, AtomicReference<String> eventId,
+            AtomicReference<String> timestamp, AtomicReference<String> signature, AtomicReference<String> body) { }
+    private record CreatedDelivery(UUID deliveryId, UUID eventId, String signingSecret) { }
 }

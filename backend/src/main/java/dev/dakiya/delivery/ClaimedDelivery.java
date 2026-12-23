@@ -7,6 +7,7 @@ public record ClaimedDelivery(
         UUID eventId,
         UUID endpointId,
         UUID leaseToken,
+        byte[] encryptedEndpointSecret,
         int attemptNumber,
         String endpointUrl,
         String eventType,
