@@ -30,8 +30,14 @@ The API profile is active by default. From `backend/`, start a worker-only proce
 - Returns HTTP 409 when a tenant reuses an idempotency key with different JSON payload content.
 - The GitHub Actions suite ran 16 tests with no failures, errors, or skips.
 
+## Stage 3 — done
+
+- Signs each delivery with HMAC-SHA256 over the timestamp and exact JSON body bytes. Requests carry `Dakiya-Event-Id`, `Dakiya-Timestamp`, and a comma-compatible `Dakiya-Signature` header.
+- Provides tenant-scoped, paginated delivery queries by event or endpoint, attempt details, and a dead-letter listing.
+- Replays deliveries as new rows linked to their originals. Single replay has a cooldown; bulk replay supports event type, endpoint, time range, status, and a configured maximum batch size.
+- GitHub Actions ran 23 tests with no failures, errors, or skips. Tests were not executed locally.
+
 ## What's next
 
-- Stage 3: signed requests, attempt query APIs, dead-letter listing, and replay.
 - Stage 4: endpoint circuit breakers, rate limiting, and ordering by key.
 - Later stages: tenant fairness, adaptive concurrency, secret rotation, quarantine, dry-run replay, receiver library, metrics, dashboard, demo receiver, and CI/documentation refinements.

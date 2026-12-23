@@ -22,3 +22,12 @@
 - Receiver response bodies are never stored. Attempt rows keep status, latency, error type, and a bounded generic error message, so there is no unbounded response-body field to truncate.
 - Reusing an idempotency key with different JSON content returns HTTP 409; PostgreSQL JSONB equality treats formatting-only changes as the same payload.
 - HTTP status failures and transport failures use the same retry schedule in this stage. Classification beyond the stored error type is deferred.
+
+## Stage 3 — signing, logs, and replay
+
+- HMAC-SHA256 signs the exact raw JSON body bytes with `timestamp + "." + body`. The timestamp is sent in Unix seconds and included in the signed bytes; the signature uses a `v1=` prefix so future versions can share a comma-separated header.
+- Endpoint signing secrets remain encrypted at rest and are decrypted only while preparing a send. The temporary byte array is cleared after computing the signature. Verification uses `MessageDigest.isEqual` and enforces a configurable timestamp tolerance.
+- Delivery and attempt APIs always derive tenant ownership through the event and endpoint relationships. Missing and cross-tenant IDs share a 404 response to avoid revealing resource existence.
+- Replay inserts a new pending delivery linked to its source with `replayed_from`; existing attempts and delivery state are never rewritten. A row lock on the source serializes duplicate requests, and a configurable cooldown returns the already queued replay.
+- Bulk replay filters source deliveries in the tenant, orders them deterministically, and caps the requested batch size. It intentionally excludes replay rows from future bulk selection to avoid unbounded replay chains.
+- Attempt query results include status code, latency, and error type, but not payloads, response bodies, or secret material. Pagination is capped at 100 rows per page.

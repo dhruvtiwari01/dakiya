@@ -57,3 +57,33 @@
 1. **Why does the worker commit its claim before sending HTTP?** The database transaction stays short, and no row lock or connection is held during receiver latency.
 2. **How does the lease token help after a crash?** A replacement worker receives a new token; if the old worker later returns, its update no longer matches and cannot overwrite the new attempt.
 3. **How does the worker avoid DNS rebinding?** The HTTP client's resolver validates all resolved addresses and returns those exact addresses for the socket connection.
+
+## Stage 3 — signing, logs, and replay
+
+### Built
+
+- Added HMAC-SHA256 signing over Unix timestamp plus exact request-body bytes, versioned signature headers, constant-time verification, and timestamp tolerance checks.
+- Added tenant-scoped paginated event/endpoint delivery queries, delivery detail with attempt summaries, and dead-letter listing.
+- Added single and filtered bulk replay as new linked delivery rows, a configurable batch ceiling, and a cooldown that prevents duplicate replay rows.
+- Added Flyway `V3__delivery_replay_links.sql` to add the replay parent reference and index, while removing the old event/endpoint uniqueness constraint so replay creates a distinct delivery.
+- Tests were executed by GitHub Actions run `51269770871`: 23 tests, 0 failures, 0 errors, 0 skipped. Tests were not executed locally.
+
+### Five key design decisions
+
+1. Sign the body bytes that the HTTP client sends, avoiding signature differences from JSON re-serialization.
+2. Decrypt signing material at send time and clear the temporary byte array after HMAC calculation.
+3. Use a new delivery row for replay and retain a parent link, preserving the original outcome and attempt history.
+4. Lock the source delivery during replay and check for a recent child so concurrent duplicate requests converge on one replay.
+5. Scope all reads and replay selection through tenant ownership joins; return 404 for resources owned by another tenant.
+
+### CI failures
+
+- Run `51269216457`: the new test imported `DeliveryWorker` from `dev.dakiya.delivery`, while the class is in `dev.dakiya.worker`. Fixed the test import in commit `202084e`.
+- Run `51269478510`: the bulk replay fixture created each delivery on a different endpoint, so the endpoint filter correctly matched only one. Reworked the fixture to create the events on the same endpoint in commit `d1b7a79`.
+- Follow-up run `51269770871` passed all 23 tests.
+
+### Interview questions
+
+1. **Why include a timestamp in the HMAC input?** It lets a receiver reject old signed requests while ensuring an attacker cannot change the timestamp without invalidating the signature.
+2. **Why preserve a replay as a new delivery?** It keeps original attempt logs and final status intact while making the new send independently observable.
+3. **How are duplicate replay requests handled?** A source-row lock serializes them, then the cooldown check reuses the recently created child instead of inserting another row.
