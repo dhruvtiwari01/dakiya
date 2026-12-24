@@ -181,7 +181,7 @@ class StageFourProtectionIntegrationTest {
         }
         assertEquals(List.of(first.toString()), List.copyOf(receiver.eventIds()));
         assertEquals(0, attemptCount(second));
-        assertEquals("PENDING", status(second));
+        assertEquals("PENDING", deliveryStatus(second));
         assertEquals(1, worker.runBatch());
         assertEquals(List.of(first.toString(), second.toString()), List.copyOf(receiver.eventIds()));
 
@@ -300,7 +300,7 @@ class StageFourProtectionIntegrationTest {
         return jdbc.queryForObject("SELECT attempt_count FROM deliveries WHERE id = ?", Integer.class, deliveryId);
     }
 
-    private String status(UUID deliveryId) {
+    private String deliveryStatus(UUID deliveryId) {
         return jdbc.queryForObject("SELECT status FROM deliveries WHERE id = ?", String.class, deliveryId);
     }
 
