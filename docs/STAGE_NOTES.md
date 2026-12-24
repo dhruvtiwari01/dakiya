@@ -87,3 +87,33 @@
 1. **Why include a timestamp in the HMAC input?** It lets a receiver reject old signed requests while ensuring an attacker cannot change the timestamp without invalidating the signature.
 2. **Why preserve a replay as a new delivery?** It keeps original attempt logs and final status intact while making the new send independently observable.
 3. **How are duplicate replay requests handled?** A source-row lock serializes them, then the cooldown check reuses the recently created child instead of inserting another row.
+
+## Stage 4 — circuit breakers, rate limits, and ordering
+
+### Built
+
+- Added Flyway `V4__endpoint_protection.sql` with per-endpoint rate settings, durable circuit state, and indexes for ordered delivery claims.
+- Added a PostgreSQL-backed CLOSED/OPEN/HALF_OPEN breaker with a single leased probe and tenant-scoped endpoint health API.
+- Added an atomic Redis Lua token bucket with endpoint-level capacity/refill settings and environment-configured defaults.
+- Added no-attempt rescheduling for breaker/rate-limit deferrals and claim-query ordering by endpoint and event ordering key.
+- GitHub Actions run `51622562872` executed 27 tests: 0 failures, 0 errors, 0 skipped. Tests were not executed locally.
+
+### Five key design decisions
+
+1. Keep breaker state in PostgreSQL so every worker sees the same state and it survives process restarts.
+2. Lease the HALF_OPEN probe in the same locked breaker row so only one worker probes at a time; an expired probe can be reclaimed after a crash.
+3. Use Redis Lua and Redis server time for atomic token refill across workers without relying on application clock agreement.
+4. Store endpoint rate settings in PostgreSQL and allow API overrides while retaining environment-configured defaults.
+5. Treat DEAD as terminal for ordering so a permanently failing key does not block all later events; operators can replay the skipped event separately.
+
+### CI failures
+
+- Run `51621798975`: test compilation failed because the test helper `status(UUID)` shadowed MockMvc's static `status()` matcher. Renamed the helper to `deliveryStatus` in commit `892374c`.
+- Run `51621984727`: the initial runner hit HTTP 429 downloading the Maven Wrapper distribution; rerunning the job reached tests. The ordering test then compared delivery IDs with the receiver's `Dakiya-Event-Id` header. Corrected it to look up and compare event IDs in commit `ef5e326`.
+- Follow-up run `51622562872` passed all 27 tests.
+
+### Interview questions
+
+1. **How do multiple workers share one half-open probe?** They lock the endpoint's breaker row; the first acquires the probe lease and other workers defer until the state changes or the lease expires.
+2. **Why use Lua for the token bucket?** Redis executes the refill and consume steps atomically, so concurrent workers cannot spend the same token.
+3. **What happens when an ordered delivery becomes DEAD?** It no longer blocks later events for that key. This preserves progress, with the trade-off that replay can arrive after newer events.

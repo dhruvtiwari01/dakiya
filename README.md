@@ -15,7 +15,7 @@ Default passwords in local config are for development only.
 
 The first `POST /api/tenants` call creates a tenant and returns an API key once. Send it as `Authorization: Bearer <key>` to manage endpoints and ingest events. Endpoint creation similarly returns its signing secret once.
 
-Tests use PostgreSQL Testcontainers and need Docker. From `backend/`, run `./mvnw verify` (Windows: `mvnw.cmd verify`).
+Tests use PostgreSQL and Redis Testcontainers and need Docker. From `backend/`, run `./mvnw verify` (Windows: `mvnw.cmd verify`).
 
 ## Stage 2 worker
 
@@ -37,7 +37,16 @@ The API profile is active by default. From `backend/`, start a worker-only proce
 - Replays deliveries as new rows linked to their originals. Single replay has a cooldown; bulk replay supports event type, endpoint, time range, status, and a configured maximum batch size.
 - GitHub Actions ran 23 tests with no failures, errors, or skips. Tests were not executed locally.
 
+## Stage 4 — done
+
+- Stores per-endpoint circuit state in PostgreSQL. The tenant-scoped `GET /api/endpoints/{id}/health` endpoint reports CLOSED, OPEN, or HALF_OPEN.
+- Limits endpoint sends with an atomic Redis Lua token bucket. Capacity and refill rate can be set when creating or updating an endpoint; defaults come from environment configuration.
+- Defers open-circuit and rate-limited deliveries without consuming an attempt.
+- Preserves event ordering for matching endpoint and ordering key values. Different keys can run concurrently.
+- GitHub Actions ran 27 tests with no failures, errors, or skips. Tests were not executed locally.
+
 ## What's next
 
-- Stage 4: endpoint circuit breakers, rate limiting, and ordering by key.
-- Later stages: tenant fairness, adaptive concurrency, secret rotation, quarantine, dry-run replay, receiver library, metrics, dashboard, demo receiver, and CI/documentation refinements.
+- Stage 5: tenant fairness, adaptive concurrency, secret rotation, quarantine, dry-run replay, failure classification, and the receiver library.
+- Stage 6: metrics, Prometheus/Grafana, the chaos receiver, admin dashboard, and load-test scripts.
+- Stage 7: final docs and CI refinements.

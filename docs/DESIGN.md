@@ -31,3 +31,12 @@
 - Replay inserts a new pending delivery linked to its source with `replayed_from`; existing attempts and delivery state are never rewritten. A row lock on the source serializes duplicate requests, and a configurable cooldown returns the already queued replay.
 - Bulk replay filters source deliveries in the tenant, orders them deterministically, and caps the requested batch size. It intentionally excludes replay rows from future bulk selection to avoid unbounded replay chains.
 - Attempt query results include status code, latency, and error type, but not payloads, response bodies, or secret material. Pagination is capped at 100 rows per page.
+
+## Stage 4 — circuit breakers, rate limits, and ordering
+
+- PostgreSQL stores one circuit row per endpoint, including consecutive failures and open/probe deadlines. A row lock makes the HALF_OPEN transition a single shared probe across worker processes; an expired probe lease lets another worker recover after a crash.
+- A successful probe resets the breaker. A probe failure reopens it. Results from requests admitted while CLOSED cannot close a breaker after another request has already opened it.
+- Redis runs the token bucket Lua script atomically and uses Redis server time so worker clock skew does not affect refill. Capacity and refill rate are endpoint fields set through endpoint create/update APIs; environment variables provide defaults.
+- Workers remove the provisional attempt and decrement the claimed attempt count when a breaker or token bucket defers delivery. The next check time is stored in `next_attempt_at`, and pending rows are selected only when due.
+- The claim query excludes a delivery while an earlier non-terminal delivery for the same endpoint and non-null ordering key exists. Different keys remain eligible in parallel.
+- A DEAD delivery is terminal for ordering, so later events can proceed. This avoids blocking a key forever but means the receiver may never observe the DEAD event; replaying it later can deliver it after newer events.
