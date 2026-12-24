@@ -1,0 +1,309 @@
+package dev.dakiya;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+import dev.dakiya.circuitbreaker.EndpointCircuitBreaker;
+import dev.dakiya.endpoint.EndpointService;
+import dev.dakiya.event.EventService;
+import dev.dakiya.tenant.ApiKeyService;
+import dev.dakiya.worker.DeliveryWorker;
+import java.net.InetSocketAddress;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.utility.DockerImageName;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@Testcontainers
+@SpringBootTest
+@AutoConfigureMockMvc
+class StageFourProtectionIntegrationTest {
+    @Container static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    @Container static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse("redis:7-alpine"))
+            .withExposedPorts(6379);
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.data.redis.url", () -> "redis://" + REDIS.getHost() + ":" + REDIS.getMappedPort(6379));
+        registry.add("dakiya.encryption-key", () -> java.util.Base64.getEncoder().encodeToString(new byte[32]));
+        registry.add("dakiya.allow-http-endpoints", () -> true);
+        registry.add("dakiya.allow-local-endpoints", () -> true);
+        registry.add("dakiya.worker.batch-size", () -> 10);
+        registry.add("dakiya.worker.lease-timeout-ms", () -> 5000);
+        registry.add("dakiya.worker.max-attempts", () -> 4);
+        registry.add("dakiya.worker.retry-base-delay-ms", () -> 10);
+        registry.add("dakiya.worker.retry-max-delay-ms", () -> 10);
+        registry.add("dakiya.worker.retry-jitter-percent", () -> 0);
+        registry.add("dakiya.circuit-breaker.failure-threshold", () -> 2);
+        registry.add("dakiya.circuit-breaker.open-duration-ms", () -> 500);
+        registry.add("dakiya.circuit-breaker.probe-lease-ms", () -> 5000);
+    }
+
+    @Autowired ApiKeyService apiKeys;
+    @Autowired EndpointService endpoints;
+    @Autowired EventService events;
+    @Autowired DeliveryWorker worker;
+    @Autowired EndpointCircuitBreaker breaker;
+    @Autowired ObjectMapper mapper;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired MockMvc mvc;
+    private final List<HttpServer> servers = new ArrayList<>();
+    private final List<ExecutorService> receiverExecutors = new ArrayList<>();
+
+    @AfterEach
+    void cleanDatabase() {
+        for (HttpServer server : servers) server.stop(0);
+        servers.clear();
+        for (ExecutorService executor : receiverExecutors) executor.shutdownNow();
+        receiverExecutors.clear();
+        jdbc.execute("TRUNCATE delivery_attempts, deliveries, events, endpoint_circuit_breakers, endpoint_secrets, endpoints, api_keys, tenants CASCADE");
+    }
+
+    @Test
+    void breakerOpensProbesAndClosesOnSuccessWithoutCountingOpenDelay() throws Exception {
+        Receiver receiver = receiver(503, 0);
+        var tenant = apiKeys.createTenant("Breaker tenant");
+        var endpoint = endpoint(tenant.id(), receiver.url(), 20, 100);
+        UUID deliveryId = createDelivery(tenant.id(), endpoint.id(), "breaker-event", null);
+
+        assertEquals(1, runConcurrentWorkerBatches(2));
+        awaitDue(deliveryId);
+        assertEquals(1, worker.runBatch());
+        assertEquals("OPEN", breaker.health(tenant.id(), endpoint.id()).state());
+        assertEquals(2, attemptCount(deliveryId));
+        UUID waitingDelivery = createDelivery(tenant.id(), endpoint.id(), "waiting-behind-breaker", null);
+
+        awaitDue(deliveryId);
+        assertEquals(2, worker.runBatch());
+        assertEquals(2, attemptCount(deliveryId), "Open-circuit deferral must not consume an attempt");
+        assertEquals(0, attemptCount(waitingDelivery), "Open-circuit deferral must not create an attempt");
+        assertEquals(2, receiver.calls().get());
+
+        Instant openUntil = jdbc.queryForObject("SELECT opened_until FROM endpoint_circuit_breakers WHERE endpoint_id = ?", java.sql.Timestamp.class, endpoint.id()).toInstant();
+        sleepUntil(openUntil);
+        receiver.status().set(204);
+        receiver.delayMs().set(250);
+        awaitDue(deliveryId);
+        ExecutorService probeWorker = Executors.newSingleThreadExecutor();
+        try {
+            Future<Integer> probe = probeWorker.submit(worker::runBatch);
+            awaitCalls(receiver, 3);
+            assertEquals("HALF_OPEN", breaker.health(tenant.id(), endpoint.id()).state());
+            assertEquals(2, probe.get(5, TimeUnit.SECONDS));
+        } finally {
+            probeWorker.shutdownNow();
+        }
+        assertEquals("CLOSED", breaker.health(tenant.id(), endpoint.id()).state());
+        assertEquals(3L, jdbc.queryForObject("SELECT sum(attempt_count) FROM deliveries", Long.class),
+                "Only one delivery may consume an attempt for the half-open probe");
+        assertEquals(3, receiver.calls().get());
+        awaitDue(waitingDelivery);
+        awaitDue(deliveryId);
+        assertEquals(1, worker.runBatch());
+        assertEquals(4, receiver.calls().get());
+    }
+
+    @Test
+    void redisBucketIsAtomicAcrossConcurrentWorkersAndDeferralsKeepAttemptCount() throws Exception {
+        Receiver receiver = receiver(204, 50);
+        var tenant = apiKeys.createTenant("Rate tenant");
+        var endpoint = endpoint(tenant.id(), receiver.url(), 1, 0.0001);
+        List<UUID> deliveries = new ArrayList<>();
+        for (int i = 0; i < 4; i++) deliveries.add(createDelivery(tenant.id(), endpoint.id(), "rate-" + i, "key-" + i));
+
+        int workers = 4;
+        ExecutorService callers = Executors.newFixedThreadPool(workers);
+        try {
+            CountDownLatch ready = new CountDownLatch(workers);
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<Integer>> runs = new ArrayList<>();
+            for (int i = 0; i < workers; i++) runs.add(callers.submit(() -> {
+                ready.countDown();
+                start.await();
+                return worker.runBatch();
+            }));
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            for (Future<Integer> run : runs) run.get(10, TimeUnit.SECONDS);
+        } finally {
+            callers.shutdownNow();
+        }
+
+        assertEquals(1, receiver.calls().get());
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM delivery_attempts", Integer.class));
+        assertEquals(1L, jdbc.queryForObject("SELECT sum(attempt_count) FROM deliveries", Long.class));
+        assertEquals(3, jdbc.queryForObject("SELECT count(*) FROM deliveries WHERE status = 'PENDING' AND attempt_count = 0", Integer.class));
+    }
+
+    @Test
+    void sameOrderingKeyWaitsForEarlierDeliveryWhileDifferentKeysRunInParallel() throws Exception {
+        Receiver receiver = receiver(204, 100);
+        var tenant = apiKeys.createTenant("Ordering tenant");
+        var endpoint = endpoint(tenant.id(), receiver.url(), 20, 100);
+        UUID first = createDelivery(tenant.id(), endpoint.id(), "ordered-first", "account-1");
+        Thread.sleep(3);
+        UUID second = createDelivery(tenant.id(), endpoint.id(), "ordered-second", "account-1");
+
+        ExecutorService firstWorker = Executors.newSingleThreadExecutor();
+        try {
+            Future<Integer> firstRun = firstWorker.submit(worker::runBatch);
+            awaitCalls(receiver, 1);
+            assertEquals(0, worker.runBatch(), "A second worker must leave the later same-key event queued");
+            assertEquals(1, firstRun.get(5, TimeUnit.SECONDS));
+        } finally {
+            firstWorker.shutdownNow();
+        }
+        assertEquals(List.of(first.toString()), List.copyOf(receiver.eventIds()));
+        assertEquals(0, attemptCount(second));
+        assertEquals("PENDING", status(second));
+        assertEquals(1, worker.runBatch());
+        assertEquals(List.of(first.toString(), second.toString()), List.copyOf(receiver.eventIds()));
+
+        receiver.eventIds().clear();
+        createDelivery(tenant.id(), endpoint.id(), "parallel-one", "account-2");
+        createDelivery(tenant.id(), endpoint.id(), "parallel-two", "account-3");
+        assertEquals(2, worker.runBatch());
+        assertTrue(receiver.maxActive().get() >= 2, "Different ordering keys should be delivered concurrently");
+    }
+
+    @Test
+    void breakerStateIsSharedAndTenantHealthLookupHidesOtherTenants() throws Exception {
+        Receiver receiver = receiver(204, 0);
+        var tenantA = apiKeys.createTenant("Health owner");
+        var tenantB = apiKeys.createTenant("Other tenant");
+        var endpoint = endpoint(tenantA.id(), receiver.url(), 10, 10);
+        EndpointCircuitBreaker restartedComponent = new EndpointCircuitBreaker(jdbc, 2, 500, 5000);
+
+        EndpointCircuitBreaker.Permit first = restartedComponent.acquire(endpoint.id());
+        restartedComponent.record(endpoint.id(), first, false);
+        EndpointCircuitBreaker.Permit second = restartedComponent.acquire(endpoint.id());
+        restartedComponent.record(endpoint.id(), second, false);
+        EndpointCircuitBreaker newWorkerComponent = new EndpointCircuitBreaker(jdbc, 2, 500, 5000);
+        assertFalse(newWorkerComponent.acquire(endpoint.id()).allowed());
+        assertEquals("OPEN", newWorkerComponent.health(tenantA.id(), endpoint.id()).state());
+
+        mvc.perform(get("/api/endpoints/{id}/health", endpoint.id())
+                        .header("Authorization", "Bearer " + tenantB.apiKey()))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/endpoints/{id}/health", endpoint.id())
+                        .header("Authorization", "Bearer " + tenantA.apiKey()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("OPEN"));
+    }
+
+    private EndpointService.Created endpoint(UUID tenantId, String url, int capacity, double refill) {
+        return endpoints.create(tenantId, url, "Stage 4 receiver", capacity, refill);
+    }
+
+    private UUID createDelivery(UUID tenantId, UUID endpointId, String key, String orderingKey) throws Exception {
+        var event = events.accept(tenantId, key, "test.event", orderingKey, mapper.readTree("{\"key\":\"" + key + "\"}"));
+        return jdbc.queryForObject("SELECT id FROM deliveries WHERE event_id = ? AND endpoint_id = ?", UUID.class, event.eventId(), endpointId);
+    }
+
+    private Receiver receiver(int statusCode, long delayMs) throws Exception {
+        AtomicInteger status = new AtomicInteger(statusCode);
+        AtomicInteger receiverDelay = new AtomicInteger((int) delayMs);
+        AtomicInteger calls = new AtomicInteger();
+        AtomicInteger active = new AtomicInteger();
+        AtomicInteger maxActive = new AtomicInteger();
+        ConcurrentLinkedQueue<String> eventIds = new ConcurrentLinkedQueue<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        ExecutorService receiverExecutor = Executors.newVirtualThreadPerTaskExecutor();
+        server.setExecutor(receiverExecutor);
+        server.createContext("/hook", exchange -> {
+            calls.incrementAndGet();
+            eventIds.add(exchange.getRequestHeaders().getFirst("Dakiya-Event-Id"));
+            int current = active.incrementAndGet();
+            maxActive.accumulateAndGet(current, Math::max);
+            exchange.getRequestBody().readAllBytes();
+            try {
+                if (receiverDelay.get() > 0) Thread.sleep(receiverDelay.get());
+                exchange.sendResponseHeaders(status.get(), -1);
+                exchange.getResponseBody().close();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                exchange.close();
+            } finally {
+                active.decrementAndGet();
+            }
+        });
+        server.start();
+        servers.add(server);
+        receiverExecutors.add(receiverExecutor);
+        return new Receiver("http://127.0.0.1:" + server.getAddress().getPort() + "/hook", status, receiverDelay, calls, active, maxActive, eventIds);
+    }
+
+    private void awaitCalls(Receiver receiver, int expected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (receiver.calls().get() < expected && System.nanoTime() < deadline) Thread.sleep(5);
+        assertEquals(expected, receiver.calls().get());
+    }
+
+    private int runConcurrentWorkerBatches(int workerCount) throws Exception {
+        ExecutorService callers = Executors.newFixedThreadPool(workerCount);
+        try {
+            CountDownLatch ready = new CountDownLatch(workerCount);
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<Integer>> runs = new ArrayList<>();
+            for (int i = 0; i < workerCount; i++) runs.add(callers.submit(() -> {
+                ready.countDown();
+                start.await();
+                return worker.runBatch();
+            }));
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            int claimed = 0;
+            for (Future<Integer> run : runs) claimed += run.get(10, TimeUnit.SECONDS);
+            return claimed;
+        } finally {
+            callers.shutdownNow();
+        }
+    }
+
+    private void awaitDue(UUID deliveryId) throws Exception {
+        java.sql.Timestamp next = jdbc.queryForObject("SELECT next_attempt_at FROM deliveries WHERE id = ?", java.sql.Timestamp.class, deliveryId);
+        if (next != null) sleepUntil(next.toInstant());
+    }
+
+    private void sleepUntil(Instant due) throws Exception {
+        long wait = due.toEpochMilli() - System.currentTimeMillis();
+        if (wait > 0) Thread.sleep(wait + 5);
+    }
+
+    private int attemptCount(UUID deliveryId) {
+        return jdbc.queryForObject("SELECT attempt_count FROM deliveries WHERE id = ?", Integer.class, deliveryId);
+    }
+
+    private String status(UUID deliveryId) {
+        return jdbc.queryForObject("SELECT status FROM deliveries WHERE id = ?", String.class, deliveryId);
+    }
+
+    private record Receiver(String url, AtomicInteger status, AtomicInteger delayMs, AtomicInteger calls, AtomicInteger active,
+            AtomicInteger maxActive, ConcurrentLinkedQueue<String> eventIds) { }
+}
