@@ -4,6 +4,8 @@ import dev.dakiya.delivery.ClaimedDelivery;
 import dev.dakiya.delivery.DeliveryQueue;
 import dev.dakiya.delivery.DeliveryResult;
 import dev.dakiya.delivery.DeliverySender;
+import dev.dakiya.circuitbreaker.EndpointCircuitBreaker;
+import dev.dakiya.ratelimit.EndpointTokenBucket;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,17 +21,23 @@ public class DeliveryWorker {
     private final DeliveryQueue queue;
     private final DeliverySender sender;
     private final RetryBackoff retryBackoff;
+    private final EndpointCircuitBreaker circuitBreaker;
+    private final EndpointTokenBucket tokenBucket;
     private final int batchSize;
 
     public DeliveryWorker(
             DeliveryQueue queue,
             DeliverySender sender,
             RetryBackoff retryBackoff,
+            EndpointCircuitBreaker circuitBreaker,
+            EndpointTokenBucket tokenBucket,
             @Value("${dakiya.worker.batch-size:10}") int batchSize) {
         if (batchSize < 1) throw new IllegalArgumentException("Worker batch size must be positive");
         this.queue = queue;
         this.sender = sender;
         this.retryBackoff = retryBackoff;
+        this.circuitBreaker = circuitBreaker;
+        this.tokenBucket = tokenBucket;
         this.batchSize = batchSize;
     }
 
@@ -55,7 +63,20 @@ public class DeliveryWorker {
     }
 
     private void deliver(ClaimedDelivery delivery) {
+        EndpointCircuitBreaker.Permit permit = circuitBreaker.acquire(delivery.endpointId());
+        if (!permit.allowed()) {
+            queue.rescheduleWithoutAttempt(delivery, permit.retryAt() == null ? Instant.now().plusSeconds(1) : permit.retryAt());
+            return;
+        }
+        EndpointTokenBucket.Decision rate = tokenBucket.tryConsume(delivery.endpointId(),
+                delivery.rateLimitCapacity(), delivery.rateLimitPerSecond());
+        if (!rate.allowed()) {
+            circuitBreaker.releaseProbe(delivery.endpointId(), permit);
+            queue.rescheduleWithoutAttempt(delivery, Instant.now().plusMillis(Math.max(1, rate.waitMs())));
+            return;
+        }
         DeliveryResult result = sender.send(delivery);
+        circuitBreaker.record(delivery.endpointId(), permit, result.succeeded());
         Instant retryAt = result.succeeded()
                 ? null
                 : Instant.now().plus(retryBackoff.delayForAttempt(delivery.attemptNumber()));

@@ -1,6 +1,7 @@
 package dev.dakiya.endpoint;
 
 import dev.dakiya.tenant.TenantContext;
+import dev.dakiya.circuitbreaker.EndpointCircuitBreaker;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.util.*;
@@ -12,10 +13,14 @@ import org.springframework.context.annotation.Profile;
 @Profile("api")
 public class EndpointController {
     private final EndpointService service;
-    public EndpointController(EndpointService service){this.service=service;}
-    @PostMapping @ResponseStatus(HttpStatus.CREATED) public EndpointService.Created create(@Valid @RequestBody Create request){return service.create(TenantContext.requireTenantId(),request.url(),request.description());}
+    private final EndpointCircuitBreaker circuitBreaker;
+    public EndpointController(EndpointService service, EndpointCircuitBreaker circuitBreaker){this.service=service;this.circuitBreaker=circuitBreaker;}
+    @PostMapping @ResponseStatus(HttpStatus.CREATED) public EndpointService.Created create(@Valid @RequestBody Create request){return service.create(TenantContext.requireTenantId(),request.url(),request.description(),request.rateLimitCapacity(),request.rateLimitPerSecond());}
     @GetMapping public List<EndpointService.View> list(){return service.list(TenantContext.requireTenantId());}
-    @PutMapping("/{id}") public EndpointService.View update(@PathVariable UUID id,@RequestBody Update request){return service.update(TenantContext.requireTenantId(),id,request.url(),request.description(),request.enabled());}
-    public record Create(@NotBlank @Size(max=2048) String url,@Size(max=500) String description){}
-    public record Update(@Size(max=2048) String url,@Size(max=500) String description,Boolean enabled){}
+    @GetMapping("/{id}/health") public EndpointCircuitBreaker.Health health(@PathVariable UUID id){return circuitBreaker.health(TenantContext.requireTenantId(),id);}
+    @PutMapping("/{id}") public EndpointService.View update(@PathVariable UUID id,@Valid @RequestBody Update request){return service.update(TenantContext.requireTenantId(),id,request.url(),request.description(),request.enabled(),request.rateLimitCapacity(),request.rateLimitPerSecond());}
+    public record Create(@NotBlank @Size(max=2048) String url,@Size(max=500) String description,
+            @Min(1) Integer rateLimitCapacity,@DecimalMin(value="0.000001") Double rateLimitPerSecond){}
+    public record Update(@Size(max=2048) String url,@Size(max=500) String description,Boolean enabled,
+            @Min(1) Integer rateLimitCapacity,@DecimalMin(value="0.000001") Double rateLimitPerSecond){}
 }

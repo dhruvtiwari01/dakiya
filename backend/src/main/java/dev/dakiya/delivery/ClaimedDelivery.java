@@ -11,5 +11,7 @@ public record ClaimedDelivery(
         int attemptNumber,
         String endpointUrl,
         String eventType,
-        String payload) {
+        String payload,
+        int rateLimitCapacity,
+        double rateLimitPerSecond) {
 }

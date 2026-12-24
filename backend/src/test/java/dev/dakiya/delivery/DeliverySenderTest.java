@@ -68,7 +68,7 @@ class DeliverySenderTest {
 
     private ClaimedDelivery claim(String url) {
         return new ClaimedDelivery(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
-                new SecretCipher(Base64.getEncoder().encodeToString(new byte[32])).encrypt("test secret"), 1, url, "test", "{}");
+                new SecretCipher(Base64.getEncoder().encodeToString(new byte[32])).encrypt("test secret"), 1, url, "test", "{}", 100, 10);
     }
 
     private DeliverySender sender(long connectTimeoutMs, long readTimeoutMs) {

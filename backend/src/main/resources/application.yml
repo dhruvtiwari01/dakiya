@@ -36,6 +36,13 @@ dakiya:
   replay:
     cooldown-seconds: ${DAKIYA_REPLAY_COOLDOWN_SECONDS:60}
     max-batch-size: ${DAKIYA_REPLAY_MAX_BATCH_SIZE:100}
+  circuit-breaker:
+    failure-threshold: ${DAKIYA_CIRCUIT_BREAKER_FAILURE_THRESHOLD:5}
+    open-duration-ms: ${DAKIYA_CIRCUIT_BREAKER_OPEN_DURATION_MS:30000}
+    probe-lease-ms: ${DAKIYA_CIRCUIT_BREAKER_PROBE_LEASE_MS:120000}
+  rate-limit:
+    default-capacity: ${DAKIYA_RATE_LIMIT_DEFAULT_CAPACITY:100}
+    default-refill-per-second: ${DAKIYA_RATE_LIMIT_DEFAULT_REFILL_PER_SECOND:10}
   worker:
     poll-interval-ms: ${DAKIYA_WORKER_POLL_INTERVAL_MS:1000}
     batch-size: ${DAKIYA_WORKER_BATCH_SIZE:10}

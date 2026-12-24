@@ -43,12 +43,24 @@ public class DeliveryQueue {
 
     private static final String CLAIM_READY = """
             WITH candidates AS MATERIALIZED (
-                SELECT id
-                FROM deliveries
-                WHERE status = 'PENDING'
-                   OR (status = 'RETRY_WAIT' AND next_attempt_at <= now())
-                ORDER BY COALESCE(next_attempt_at, created_at), created_at
-                FOR UPDATE SKIP LOCKED
+                SELECT d.id
+                FROM deliveries d
+                JOIN events current_event ON current_event.id = d.event_id
+                WHERE ((d.status = 'PENDING' AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= now()))
+                   OR (d.status = 'RETRY_WAIT' AND d.next_attempt_at <= now()))
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM deliveries earlier
+                    JOIN events earlier_event ON earlier_event.id = earlier.event_id
+                    WHERE earlier.endpoint_id = d.endpoint_id
+                      AND earlier_event.ordering_key = current_event.ordering_key
+                      AND current_event.ordering_key IS NOT NULL
+                      AND (earlier_event.created_at, earlier_event.id, earlier.created_at, earlier.id)
+                          < (current_event.created_at, current_event.id, d.created_at, d.id)
+                      AND earlier.status NOT IN ('SUCCEEDED', 'DEAD')
+                )
+                ORDER BY COALESCE(d.next_attempt_at, d.created_at), d.created_at
+                FOR UPDATE OF d SKIP LOCKED
                 LIMIT ?
             ), claimed AS (
                 UPDATE deliveries d
@@ -67,7 +79,8 @@ public class DeliveryQueue {
                 RETURNING delivery_id
             )
             SELECT c.id, c.event_id, c.endpoint_id, c.lease_token, c.attempt_count,
-                   ep.url, e.event_type, e.payload::text AS payload,
+                   ep.url, ep.rate_limit_capacity, ep.rate_limit_per_second,
+                   e.event_type, e.payload::text AS payload,
                    (SELECT es.encrypted_secret
                     FROM endpoint_secrets es
                     WHERE es.endpoint_id = ep.id
@@ -106,7 +119,23 @@ public class DeliveryQueue {
                 rs.getInt("attempt_count"),
                 rs.getString("url"),
                 rs.getString("event_type"),
-                rs.getString("payload")), batchSize, leaseTimeoutMs);
+                rs.getString("payload"),
+                rs.getInt("rate_limit_capacity"),
+                rs.getDouble("rate_limit_per_second")), batchSize, leaseTimeoutMs);
+    }
+
+    @Transactional
+    public boolean rescheduleWithoutAttempt(ClaimedDelivery delivery, Instant retryAt) {
+        int updated = jdbc.update("""
+                UPDATE deliveries
+                SET status = 'PENDING', attempt_count = GREATEST(0, attempt_count - 1),
+                    next_attempt_at = ?, lease_until = NULL, lease_token = NULL
+                WHERE id = ? AND status = 'PROCESSING' AND lease_token = ?
+                """, Timestamp.from(retryAt), delivery.deliveryId(), delivery.leaseToken());
+        if (updated == 0) return false;
+        jdbc.update("DELETE FROM delivery_attempts WHERE delivery_id = ? AND attempt_number = ? AND finished_at IS NULL",
+                delivery.deliveryId(), delivery.attemptNumber());
+        return true;
     }
 
     @Transactional
