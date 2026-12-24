@@ -179,11 +179,11 @@ class StageFourProtectionIntegrationTest {
         } finally {
             firstWorker.shutdownNow();
         }
-        assertEquals(List.of(first.toString()), List.copyOf(receiver.eventIds()));
+        assertEquals(List.of(eventId(first).toString()), List.copyOf(receiver.eventIds()));
         assertEquals(0, attemptCount(second));
         assertEquals("PENDING", deliveryStatus(second));
         assertEquals(1, worker.runBatch());
-        assertEquals(List.of(first.toString(), second.toString()), List.copyOf(receiver.eventIds()));
+        assertEquals(List.of(eventId(first).toString(), eventId(second).toString()), List.copyOf(receiver.eventIds()));
 
         receiver.eventIds().clear();
         createDelivery(tenant.id(), endpoint.id(), "parallel-one", "account-2");
@@ -298,6 +298,10 @@ class StageFourProtectionIntegrationTest {
 
     private int attemptCount(UUID deliveryId) {
         return jdbc.queryForObject("SELECT attempt_count FROM deliveries WHERE id = ?", Integer.class, deliveryId);
+    }
+
+    private UUID eventId(UUID deliveryId) {
+        return jdbc.queryForObject("SELECT event_id FROM deliveries WHERE id = ?", UUID.class, deliveryId);
     }
 
     private String deliveryStatus(UUID deliveryId) {
