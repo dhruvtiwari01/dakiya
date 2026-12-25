@@ -118,10 +118,29 @@
 2. **Why use Lua for the token bucket?** Redis executes the refill and consume steps atomically, so concurrent workers cannot spend the same token.
 3. **What happens when an ordered delivery becomes DEAD?** It no longer blocks later events for that key. This preserves progress, with the trade-off that replay can arrive after newer events.
 
-## Stage 5A — in progress
+## Stage 5A — fairness and adaptive concurrency
 
 - Added V5 tenant weights/in-flight caps and endpoint concurrency fields. Claims interleave tenant-ranked rows and take tenant row locks while selecting capped batches.
 - Added Redis sorted-set endpoint leases, DB-persisted AIMD limit updates, Retry-After seconds/date parsing, and health output for the current endpoint limit.
 - Added local receiver tests for Retry-After formats and Testcontainers coverage for adaptive updates, lease expiry, and a 10,000/10 tenant backlog with concurrent claimers.
-- Local `mvnw verify` could not complete because Testcontainers could not find Docker. GitHub CI still needs to validate migration/query behavior and integration tests.
+- GitHub Actions run `51825091282` executed 31 tests: 0 failures, 0 errors, 0 skipped. Local `mvnw verify` could not start Testcontainers because Docker was unavailable.
 - Retry-After waits use a separate retry budget counter: the HTTP attempt is logged, but a server-directed delay does not consume a retry.
+
+### Five key design decisions
+
+1. Interleave tenant-local row ranks using the stored scheduler weight so backlog size does not determine which tenant gets the next claim.
+2. Lock tenant rows only during the short claim transaction so simultaneous workers account for committed in-flight work before selecting more rows.
+3. Store endpoint concurrency limits and success streaks in PostgreSQL while using Redis sorted-set leases for cross-worker slots.
+4. Expire Redis leases by score during acquisition so a crashed worker's slot becomes available without a cleanup process.
+5. Keep total attempt numbers for unique attempt logs and use a separate retry counter so Retry-After waits do not spend retry budget.
+
+### CI failures
+
+- Run `51824814827`: lease-recovery SQL selected only `retry_count` after the V5 edit, but the attempt update still referenced `attempt_count`. Selected both counters in the recovery CTE in commit `3384762`.
+- Follow-up run `51825091282` passed all 31 tests.
+
+### Interview questions
+
+1. **How does the claim cap avoid races?** Workers briefly lock tenant rows during the transactional claim, so another claim skips those tenants until the in-flight count is committed.
+2. **Why use Redis sorted sets for endpoint slots?** Each delivery has a lease expiry score, allowing the next worker to prune crashed workers and enforce the shared limit atomically.
+3. **How does Retry-After interact with retries?** The request remains in the attempt log, while its separate retry counter is unchanged and its next due time follows the receiver's delay.

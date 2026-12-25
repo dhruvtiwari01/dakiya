@@ -45,13 +45,17 @@ The API profile is active by default. From `backend/`, start a worker-only proce
 - Preserves event ordering for matching endpoint and ordering key values. Different keys can run concurrently.
 - GitHub Actions ran 27 tests with no failures, errors, or skips. Tests were not executed locally.
 
-## What's next
-
-- Stage 5: tenant fairness, adaptive concurrency, secret rotation, quarantine, dry-run replay, failure classification, and the receiver library.
-- Stage 6: metrics, Prometheus/Grafana, the chaos receiver, admin dashboard, and load-test scripts.
-- Stage 7: final docs and CI refinements.
-
-## Stage 5A — in progress
+## Stage 5A — done
 
 - Tenant claims are interleaved with configurable weights and capped by each tenant's in-flight limit.
 - Endpoint concurrency uses Redis leases and AIMD adjustments; Retry-After supports delta-seconds and HTTP-date values.
+- Tenant weights and in-flight caps are stored in PostgreSQL. Concurrency defaults are configured with `DAKIYA_CONCURRENCY_INITIAL`, `DAKIYA_CONCURRENCY_MAX`, and `DAKIYA_CONCURRENCY_SUCCESS_WINDOW`.
+- GitHub Actions ran 31 tests with no failures, errors, or skips. The local full verify run could not start Testcontainers because Docker was unavailable.
+
+## What's next
+
+- Stage 5B: signing-secret rotation and poison-event quarantine.
+- Stage 5C: dry-run replay and failure classification.
+- Stage 5D: Java receiver SDK.
+- Stage 6: metrics, Prometheus/Grafana, chaos receiver, admin dashboard, and load-test scripts.
+- Stage 7: final docs and CI refinements.
