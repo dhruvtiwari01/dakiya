@@ -13,7 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class DeliveryQueue {
     private static final String RECOVER_EXPIRED = """
             WITH expired AS MATERIALIZED (
-                SELECT id, retry_count
+                SELECT id, attempt_count, retry_count
                 FROM deliveries
                 WHERE status = 'PROCESSING' AND lease_until <= now()
                 ORDER BY lease_until
