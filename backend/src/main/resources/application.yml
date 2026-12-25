@@ -43,6 +43,10 @@ dakiya:
   rate-limit:
     default-capacity: ${DAKIYA_RATE_LIMIT_DEFAULT_CAPACITY:100}
     default-refill-per-second: ${DAKIYA_RATE_LIMIT_DEFAULT_REFILL_PER_SECOND:10}
+  concurrency:
+    initial: ${DAKIYA_CONCURRENCY_INITIAL:4}
+    maximum: ${DAKIYA_CONCURRENCY_MAX:64}
+    success-window: ${DAKIYA_CONCURRENCY_SUCCESS_WINDOW:10}
   worker:
     poll-interval-ms: ${DAKIYA_WORKER_POLL_INTERVAL_MS:1000}
     batch-size: ${DAKIYA_WORKER_BATCH_SIZE:10}

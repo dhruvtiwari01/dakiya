@@ -23,6 +23,9 @@ public class DeliveryWorker {
     private final RetryBackoff retryBackoff;
     private final EndpointCircuitBreaker circuitBreaker;
     private final EndpointTokenBucket tokenBucket;
+    private final EndpointConcurrencyLeases concurrencyLeases;
+    private final AdaptiveConcurrency adaptiveConcurrency;
+    private final long leaseTimeoutMs;
     private final int batchSize;
 
     public DeliveryWorker(
@@ -31,6 +34,9 @@ public class DeliveryWorker {
             RetryBackoff retryBackoff,
             EndpointCircuitBreaker circuitBreaker,
             EndpointTokenBucket tokenBucket,
+            EndpointConcurrencyLeases concurrencyLeases,
+            AdaptiveConcurrency adaptiveConcurrency,
+            @Value("${dakiya.worker.lease-timeout-ms:120000}") long leaseTimeoutMs,
             @Value("${dakiya.worker.batch-size:10}") int batchSize) {
         if (batchSize < 1) throw new IllegalArgumentException("Worker batch size must be positive");
         this.queue = queue;
@@ -38,6 +44,9 @@ public class DeliveryWorker {
         this.retryBackoff = retryBackoff;
         this.circuitBreaker = circuitBreaker;
         this.tokenBucket = tokenBucket;
+        this.concurrencyLeases = concurrencyLeases;
+        this.adaptiveConcurrency = adaptiveConcurrency;
+        this.leaseTimeoutMs = leaseTimeoutMs;
         this.batchSize = batchSize;
     }
 
@@ -75,11 +84,20 @@ public class DeliveryWorker {
             queue.rescheduleWithoutAttempt(delivery, Instant.now().plusMillis(Math.max(1, rate.waitMs())));
             return;
         }
-        DeliveryResult result = sender.send(delivery);
-        circuitBreaker.record(delivery.endpointId(), permit, result.succeeded());
-        Instant retryAt = result.succeeded()
-                ? null
-                : Instant.now().plus(retryBackoff.delayForAttempt(delivery.attemptNumber()));
-        queue.recordResult(delivery, result, retryAt);
+        if (!concurrencyLeases.acquire(delivery.endpointId(), delivery.deliveryId(), delivery.concurrencyLimit(), leaseTimeoutMs)) {
+            circuitBreaker.releaseProbe(delivery.endpointId(), permit);
+            queue.rescheduleWithoutAttempt(delivery, Instant.now().plusMillis(100));
+            return;
+        }
+        try {
+            DeliveryResult result = sender.send(delivery);
+            circuitBreaker.record(delivery.endpointId(), permit, result.succeeded());
+            adaptiveConcurrency.record(delivery.endpointId(), result);
+            Instant retryAt = result.retryAfter() != null && result.retryAfter().isAfter(Instant.now())
+                    ? result.retryAfter() : result.succeeded() ? null : Instant.now().plus(retryBackoff.delayForAttempt(delivery.attemptNumber()));
+            queue.recordResult(delivery, result, retryAt);
+        } finally {
+            concurrencyLeases.release(delivery.endpointId(), delivery.deliveryId());
+        }
     }
 }

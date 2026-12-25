@@ -42,12 +42,19 @@ public class DeliveryQueue {
             """;
 
     private static final String CLAIM_READY = """
-            WITH candidates AS MATERIALIZED (
-                SELECT d.id
+            WITH tenant_locks AS MATERIALIZED (
+                SELECT id FROM tenants ORDER BY id FOR UPDATE SKIP LOCKED
+            ), ranked AS MATERIALIZED (
+                SELECT d.id, current_event.tenant_id, t.scheduler_weight,
+                       row_number() OVER (PARTITION BY current_event.tenant_id ORDER BY COALESCE(d.next_attempt_at, d.created_at), d.created_at, d.id) AS tenant_position
                 FROM deliveries d
                 JOIN events current_event ON current_event.id = d.event_id
+                JOIN tenants t ON t.id = current_event.tenant_id
+                JOIN tenant_locks tl ON tl.id = t.id
                 WHERE ((d.status = 'PENDING' AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= now()))
                    OR (d.status = 'RETRY_WAIT' AND d.next_attempt_at <= now()))
+                AND (SELECT count(*) FROM deliveries active JOIN events active_event ON active_event.id = active.event_id
+                     WHERE active_event.tenant_id = current_event.tenant_id AND active.status = 'PROCESSING') < t.max_in_flight
                 AND NOT EXISTS (
                     SELECT 1
                     FROM deliveries earlier
@@ -59,7 +66,10 @@ public class DeliveryQueue {
                           < (current_event.created_at, current_event.id, d.created_at, d.id)
                       AND earlier.status NOT IN ('SUCCEEDED', 'DEAD')
                 )
-                ORDER BY COALESCE(d.next_attempt_at, d.created_at), d.created_at
+            ), candidates AS MATERIALIZED (
+                SELECT d.id
+                FROM deliveries d JOIN ranked r ON r.id = d.id
+                ORDER BY floor((r.tenant_position - 1)::numeric / r.scheduler_weight), r.tenant_id, r.tenant_position
                 FOR UPDATE OF d SKIP LOCKED
                 LIMIT ?
             ), claimed AS (
@@ -79,7 +89,7 @@ public class DeliveryQueue {
                 RETURNING delivery_id
             )
             SELECT c.id, c.event_id, c.endpoint_id, c.lease_token, c.attempt_count,
-                   ep.url, ep.rate_limit_capacity, ep.rate_limit_per_second,
+                   ep.url, ep.rate_limit_capacity, ep.rate_limit_per_second, ep.concurrency_limit,
                    e.event_type, e.payload::text AS payload,
                    (SELECT es.encrypted_secret
                     FROM endpoint_secrets es
@@ -121,7 +131,8 @@ public class DeliveryQueue {
                 rs.getString("event_type"),
                 rs.getString("payload"),
                 rs.getInt("rate_limit_capacity"),
-                rs.getDouble("rate_limit_per_second")), batchSize, leaseTimeoutMs);
+                rs.getDouble("rate_limit_per_second"),
+                rs.getInt("concurrency_limit")), batchSize, leaseTimeoutMs);
     }
 
     @Transactional

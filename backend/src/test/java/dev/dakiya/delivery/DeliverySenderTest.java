@@ -6,6 +6,7 @@ import dev.dakiya.endpoint.SecretCipher;
 import dev.dakiya.signing.HmacSigner;
 import java.util.Base64;
 import java.net.InetSocketAddress;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -66,9 +67,28 @@ class DeliverySenderTest {
         }
     }
 
+    @Test
+    void retryAfterSecondsIsParsed() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/retry", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            exchange.getResponseHeaders().add("Retry-After", "3");
+            exchange.sendResponseHeaders(429, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            Instant before = Instant.now().plusSeconds(2);
+            DeliveryResult result = sender(500, 500).send(claim("http://127.0.0.1:" + server.getAddress().getPort() + "/retry"));
+            assertEquals(429, result.statusCode());
+            assertNotNull(result.retryAfter());
+            assertTrue(result.retryAfter().isAfter(before));
+        } finally { server.stop(0); }
+    }
+
     private ClaimedDelivery claim(String url) {
         return new ClaimedDelivery(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
-                new SecretCipher(Base64.getEncoder().encodeToString(new byte[32])).encrypt("test secret"), 1, url, "test", "{}", 100, 10);
+                new SecretCipher(Base64.getEncoder().encodeToString(new byte[32])).encrypt("test secret"), 1, url, "test", "{}", 100, 10, 4);
     }
 
     private DeliverySender sender(long connectTimeoutMs, long readTimeoutMs) {

@@ -7,6 +7,9 @@ import dev.dakiya.endpoint.EndpointService;
 import dev.dakiya.event.EventService;
 import dev.dakiya.tenant.ApiKeyService;
 import dev.dakiya.worker.DeliveryWorker;
+import dev.dakiya.worker.AdaptiveConcurrency;
+import dev.dakiya.worker.EndpointConcurrencyLeases;
+import dev.dakiya.delivery.DeliveryResult;
 import java.net.InetSocketAddress;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -69,6 +72,8 @@ class StageFourProtectionIntegrationTest {
     @Autowired EndpointService endpoints;
     @Autowired EventService events;
     @Autowired DeliveryWorker worker;
+    @Autowired AdaptiveConcurrency adaptive;
+    @Autowired EndpointConcurrencyLeases concurrencyLeases;
     @Autowired EndpointCircuitBreaker breaker;
     @Autowired ObjectMapper mapper;
     @Autowired JdbcTemplate jdbc;
@@ -215,6 +220,31 @@ class StageFourProtectionIntegrationTest {
                         .header("Authorization", "Bearer " + tenantA.apiKey()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.state").value("OPEN"));
+    }
+
+    @Test
+    void adaptiveLimitGrowsHalvesAndConcurrencyLeaseExpires() throws Exception {
+        Receiver receiver = receiver(204, 0);
+        var tenant = apiKeys.createTenant("AIMD tenant");
+        var endpoint = endpoint(tenant.id(), receiver.url(), 20, 100);
+        jdbc.update("UPDATE endpoints SET concurrency_limit = 1 WHERE id = ?", endpoint.id());
+        for (int i = 0; i < 10; i++) adaptive.record(endpoint.id(), new DeliveryResult(204, 1, null, null, null));
+        assertEquals(2, breaker.health(tenant.id(), endpoint.id()).concurrencyLimit());
+        adaptive.record(endpoint.id(), new DeliveryResult(503, 1, "HTTP_5XX", "failed", null));
+        assertEquals(1, breaker.health(tenant.id(), endpoint.id()).concurrencyLimit());
+
+        UUID firstDelivery = UUID.randomUUID();
+        UUID secondDelivery = UUID.randomUUID();
+        assertTrue(concurrencyLeases.acquire(endpoint.id(), firstDelivery, 1, 60));
+        assertFalse(concurrencyLeases.acquire(endpoint.id(), secondDelivery, 1, 60));
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        boolean acquired = false;
+        while (!acquired && System.nanoTime() < deadline) {
+            acquired = concurrencyLeases.acquire(endpoint.id(), secondDelivery, 1, 60);
+            if (!acquired) Thread.sleep(5);
+        }
+        assertTrue(acquired);
+        concurrencyLeases.release(endpoint.id(), secondDelivery);
     }
 
     private EndpointService.Created endpoint(UUID tenantId, String url, int capacity, double refill) {

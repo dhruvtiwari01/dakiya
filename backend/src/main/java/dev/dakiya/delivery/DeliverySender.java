@@ -10,6 +10,10 @@ import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLException;
 import okhttp3.Dns;
@@ -83,13 +87,22 @@ public class DeliverySender {
                 int status = response.code();
                 String errorType = status >= 200 && status < 300 ? null : classifyStatus(status);
                 String errorMessage = errorType == null ? null : "Receiver returned HTTP " + status;
-                return new DeliveryResult(status, elapsedMs(startedAt), errorType, errorMessage);
+                return new DeliveryResult(status, elapsedMs(startedAt), errorType, errorMessage, parseRetryAfter(response.header("Retry-After")));
             }
         } catch (IllegalArgumentException e) {
-            return new DeliveryResult(null, elapsedMs(startedAt), "UNSAFE_ENDPOINT", "Endpoint address is not permitted");
+            return new DeliveryResult(null, elapsedMs(startedAt), "UNSAFE_ENDPOINT", "Endpoint address is not permitted", null);
         } catch (IOException e) {
             String errorType = classifyException(e);
-            return new DeliveryResult(null, elapsedMs(startedAt), errorType, safeMessage(errorType));
+            return new DeliveryResult(null, elapsedMs(startedAt), errorType, safeMessage(errorType), null);
+        }
+    }
+
+    private Instant parseRetryAfter(String value) {
+        if (value == null || value.isBlank()) return null;
+        try { return Instant.now().plusSeconds(Math.max(0, Long.parseLong(value.trim()))); }
+        catch (NumberFormatException ignored) {
+            try { return ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant(); }
+            catch (DateTimeParseException invalid) { return null; }
         }
     }
 

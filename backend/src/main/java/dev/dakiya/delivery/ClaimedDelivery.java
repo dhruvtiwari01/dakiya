@@ -13,5 +13,6 @@ public record ClaimedDelivery(
         String eventType,
         String payload,
         int rateLimitCapacity,
-        double rateLimitPerSecond) {
+        double rateLimitPerSecond,
+        int concurrencyLimit) {
 }

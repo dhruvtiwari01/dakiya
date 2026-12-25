@@ -92,13 +92,13 @@ public class EndpointCircuitBreaker {
     @Transactional(readOnly = true)
     public Health health(UUID tenantId, UUID endpointId) {
         List<Health> rows = jdbc.query("""
-                SELECT ep.id, COALESCE(cb.state, 'CLOSED') AS state,
+                SELECT ep.id, ep.concurrency_limit, COALESCE(cb.state, 'CLOSED') AS state,
                        COALESCE(cb.consecutive_failures, 0) AS consecutive_failures,
                        cb.opened_until, cb.probe_until
                 FROM endpoints ep
                 LEFT JOIN endpoint_circuit_breakers cb ON cb.endpoint_id = ep.id
                 WHERE ep.id = ? AND ep.tenant_id = ?
-                """, (rs, index) -> new Health(rs.getObject("id", UUID.class), rs.getString("state"),
+                """, (rs, index) -> new Health(rs.getObject("id", UUID.class), rs.getInt("concurrency_limit"), rs.getString("state"),
                 rs.getInt("consecutive_failures"),
                 rs.getTimestamp("opened_until") == null ? null : rs.getTimestamp("opened_until").toInstant(),
                 rs.getTimestamp("probe_until") == null ? null : rs.getTimestamp("probe_until").toInstant()), endpointId, tenantId);
@@ -107,6 +107,6 @@ public class EndpointCircuitBreaker {
     }
 
     public record Permit(boolean allowed, boolean probe, Instant retryAt) { }
-    public record Health(UUID endpointId, String state, int consecutiveFailures, Instant openedUntil, Instant probeUntil) { }
+    public record Health(UUID endpointId, int concurrencyLimit, String state, int consecutiveFailures, Instant openedUntil, Instant probeUntil) { }
     private record State(String name, Instant openedUntil, Instant probeUntil) { }
 }
