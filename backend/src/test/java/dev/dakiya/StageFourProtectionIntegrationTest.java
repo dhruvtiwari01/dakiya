@@ -10,6 +10,7 @@ import dev.dakiya.worker.DeliveryWorker;
 import dev.dakiya.worker.AdaptiveConcurrency;
 import dev.dakiya.worker.EndpointConcurrencyLeases;
 import dev.dakiya.delivery.DeliveryResult;
+import dev.dakiya.delivery.DeliveryQueue;
 import java.net.InetSocketAddress;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -74,6 +75,7 @@ class StageFourProtectionIntegrationTest {
     @Autowired DeliveryWorker worker;
     @Autowired AdaptiveConcurrency adaptive;
     @Autowired EndpointConcurrencyLeases concurrencyLeases;
+    @Autowired DeliveryQueue queue;
     @Autowired EndpointCircuitBreaker breaker;
     @Autowired ObjectMapper mapper;
     @Autowired JdbcTemplate jdbc;
@@ -245,6 +247,48 @@ class StageFourProtectionIntegrationTest {
         }
         assertTrue(acquired);
         concurrencyLeases.release(endpoint.id(), secondDelivery);
+    }
+
+    @Test
+    void largeTenantBacklogDoesNotStarveSmallTenantAndCapHoldsAcrossClaims() throws Exception {
+        Receiver receiver = receiver(204, 0);
+        var tenantA = apiKeys.createTenant("Large backlog");
+        var tenantB = apiKeys.createTenant("Small backlog");
+        var endpointA = endpoint(tenantA.id(), receiver.url(), 100, 1000);
+        var endpointB = endpoint(tenantB.id(), receiver.url(), 100, 1000);
+        jdbc.update("UPDATE tenants SET max_in_flight = 3 WHERE id = ?", tenantA.id());
+        jdbc.update("""
+                INSERT INTO events (id, tenant_id, idempotency_key, event_type, ordering_key, payload)
+                SELECT gen_random_uuid(), ?, 'bulk-a-' || n, 'test.event', NULL, '{}'::jsonb FROM generate_series(1, 10000) n
+                """, tenantA.id());
+        jdbc.update("""
+                INSERT INTO deliveries (id, event_id, endpoint_id, status, attempt_count)
+                SELECT gen_random_uuid(), e.id, ?, 'PENDING', 0 FROM events e WHERE e.tenant_id = ?
+                """, endpointA.id(), tenantA.id());
+        jdbc.update("""
+                INSERT INTO events (id, tenant_id, idempotency_key, event_type, ordering_key, payload)
+                SELECT gen_random_uuid(), ?, 'bulk-b-' || n, 'test.event', NULL, '{}'::jsonb FROM generate_series(1, 10) n
+                """, tenantB.id());
+        jdbc.update("""
+                INSERT INTO deliveries (id, event_id, endpoint_id, status, attempt_count)
+                SELECT gen_random_uuid(), e.id, ?, 'PENDING', 0 FROM events e WHERE e.tenant_id = ?
+                """, endpointB.id(), tenantB.id());
+
+        ExecutorService workers = Executors.newFixedThreadPool(4);
+        try {
+            CountDownLatch ready = new CountDownLatch(4);
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<Integer>> claims = new ArrayList<>();
+            for (int i = 0; i < 4; i++) claims.add(workers.submit(() -> {
+                ready.countDown(); start.await(); return queue.claimBatch(20).size();
+            }));
+            assertTrue(ready.await(5, TimeUnit.SECONDS)); start.countDown();
+            int total = 0;
+            for (Future<Integer> claim : claims) total += claim.get(10, TimeUnit.SECONDS);
+            assertTrue(total > 0);
+        } finally { workers.shutdownNow(); }
+        assertTrue(jdbc.queryForObject("SELECT count(*) FROM deliveries d JOIN events e ON e.id=d.event_id WHERE e.tenant_id=? AND d.status='PROCESSING'", Integer.class, tenantA.id()) <= 3);
+        assertTrue(jdbc.queryForObject("SELECT count(*) FROM deliveries d JOIN events e ON e.id=d.event_id WHERE e.tenant_id=? AND d.status='PROCESSING'", Integer.class, tenantB.id()) > 0);
     }
 
     private EndpointService.Created endpoint(UUID tenantId, String url, int capacity, double refill) {

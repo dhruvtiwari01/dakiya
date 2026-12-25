@@ -86,9 +86,26 @@ class DeliverySenderTest {
         } finally { server.stop(0); }
     }
 
+    @Test
+    void retryAfterHttpDateIsParsed() throws Exception {
+        String date = "Wed, 21 Oct 2037 07:28:00 GMT";
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/retry-date", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            exchange.getResponseHeaders().add("Retry-After", date);
+            exchange.sendResponseHeaders(429, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            DeliveryResult result = sender(500, 500).send(claim("http://127.0.0.1:" + server.getAddress().getPort() + "/retry-date"));
+            assertEquals(Instant.parse("2037-10-21T07:28:00Z"), result.retryAfter());
+        } finally { server.stop(0); }
+    }
+
     private ClaimedDelivery claim(String url) {
         return new ClaimedDelivery(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
-                new SecretCipher(Base64.getEncoder().encodeToString(new byte[32])).encrypt("test secret"), 1, url, "test", "{}", 100, 10, 4);
+                new SecretCipher(Base64.getEncoder().encodeToString(new byte[32])).encrypt("test secret"), 1, url, "test", "{}", 100, 10, 4, 0);
     }
 
     private DeliverySender sender(long connectTimeoutMs, long readTimeoutMs) {

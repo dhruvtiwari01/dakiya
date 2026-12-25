@@ -40,3 +40,11 @@
 - Workers remove the provisional attempt and decrement the claimed attempt count when a breaker or token bucket defers delivery. The next check time is stored in `next_attempt_at`, and pending rows are selected only when due.
 - The claim query excludes a delivery while an earlier non-terminal delivery for the same endpoint and non-null ordering key exists. Different keys remain eligible in parallel.
 - A DEAD delivery is terminal for ordering, so later events can proceed. This avoids blocking a key forever but means the receiver may never observe the DEAD event; replaying it later can deliver it after newer events.
+
+## Stage 5A — fairness and adaptive concurrency
+
+- V5 adds tenant scheduler weight and in-flight cap fields. Claims rank due rows within each tenant and interleave weighted ranks while retaining the Stage 4 ordering predicate. Tenant rows are locked with `SKIP LOCKED` for the short claim transaction so concurrent claims observe committed in-flight counts.
+- Redis sorted-set leases bound endpoint concurrency across workers; expired scores are removed during acquisition, so a crashed worker cannot retain a slot indefinitely. HTTP work remains outside the PostgreSQL transaction.
+- Endpoint concurrency is persisted in PostgreSQL. AIMD increments after a configured consecutive-success window and halves on 429, 5xx, or timeout, with a floor of one and configured ceiling.
+- `Retry-After` seconds and RFC 1123 dates set the next due time. A new retry counter excludes these server-directed waits from the retry budget while the actual HTTP attempt remains logged.
+- Verification limitation: local Testcontainers integration tests require Docker, which is unavailable in the current environment. CI is the required integration verification path.

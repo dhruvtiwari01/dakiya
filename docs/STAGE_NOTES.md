@@ -117,3 +117,11 @@
 1. **How do multiple workers share one half-open probe?** They lock the endpoint's breaker row; the first acquires the probe lease and other workers defer until the state changes or the lease expires.
 2. **Why use Lua for the token bucket?** Redis executes the refill and consume steps atomically, so concurrent workers cannot spend the same token.
 3. **What happens when an ordered delivery becomes DEAD?** It no longer blocks later events for that key. This preserves progress, with the trade-off that replay can arrive after newer events.
+
+## Stage 5A — in progress
+
+- Added V5 tenant weights/in-flight caps and endpoint concurrency fields. Claims interleave tenant-ranked rows and take tenant row locks while selecting capped batches.
+- Added Redis sorted-set endpoint leases, DB-persisted AIMD limit updates, Retry-After seconds/date parsing, and health output for the current endpoint limit.
+- Added local receiver tests for Retry-After formats and Testcontainers coverage for adaptive updates, lease expiry, and a 10,000/10 tenant backlog with concurrent claimers.
+- Local `mvnw verify` could not complete because Testcontainers could not find Docker. GitHub CI still needs to validate migration/query behavior and integration tests.
+- Retry-After waits use a separate retry budget counter: the HTTP attempt is logged, but a server-directed delay does not consume a retry.

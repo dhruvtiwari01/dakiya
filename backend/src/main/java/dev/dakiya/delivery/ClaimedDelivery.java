@@ -14,5 +14,6 @@ public record ClaimedDelivery(
         String payload,
         int rateLimitCapacity,
         double rateLimitPerSecond,
-        int concurrencyLimit) {
+        int concurrencyLimit,
+        int retryCount) {
 }

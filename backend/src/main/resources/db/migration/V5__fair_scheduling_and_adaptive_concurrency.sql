@@ -6,6 +6,9 @@ ALTER TABLE endpoints
     ADD COLUMN concurrency_limit INTEGER NOT NULL DEFAULT 4 CHECK (concurrency_limit > 0),
     ADD COLUMN concurrency_success_streak INTEGER NOT NULL DEFAULT 0 CHECK (concurrency_success_streak >= 0);
 
+ALTER TABLE deliveries ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0 CHECK (retry_count >= 0);
+UPDATE deliveries SET retry_count = attempt_count;
+
 CREATE TABLE delivery_scheduler_state (
     id SMALLINT PRIMARY KEY CHECK (id = 1),
     last_tenant_id UUID REFERENCES tenants(id),

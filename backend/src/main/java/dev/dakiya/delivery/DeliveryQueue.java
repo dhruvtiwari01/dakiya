@@ -13,7 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class DeliveryQueue {
     private static final String RECOVER_EXPIRED = """
             WITH expired AS MATERIALIZED (
-                SELECT id, attempt_count
+                SELECT id, retry_count
                 FROM deliveries
                 WHERE status = 'PROCESSING' AND lease_until <= now()
                 ORDER BY lease_until
@@ -32,8 +32,9 @@ public class DeliveryQueue {
                 RETURNING a.delivery_id
             )
             UPDATE deliveries d
-            SET status = CASE WHEN e.attempt_count >= ? THEN 'DEAD' ELSE 'PENDING' END,
-                completed_at = CASE WHEN e.attempt_count >= ? THEN now() ELSE NULL END,
+            SET status = CASE WHEN e.retry_count + 1 >= ? THEN 'DEAD' ELSE 'PENDING' END,
+                retry_count = e.retry_count + 1,
+                completed_at = CASE WHEN e.retry_count + 1 >= ? THEN now() ELSE NULL END,
                 lease_until = NULL,
                 lease_token = NULL
             FROM expired e
@@ -46,6 +47,7 @@ public class DeliveryQueue {
                 SELECT id FROM tenants ORDER BY id FOR UPDATE SKIP LOCKED
             ), ranked AS MATERIALIZED (
                 SELECT d.id, current_event.tenant_id, t.scheduler_weight,
+                       GREATEST(0, t.max_in_flight - (SELECT count(*) FROM deliveries active JOIN events active_event ON active_event.id = active.event_id WHERE active_event.tenant_id = current_event.tenant_id AND active.status = 'PROCESSING')) AS tenant_slots,
                        row_number() OVER (PARTITION BY current_event.tenant_id ORDER BY COALESCE(d.next_attempt_at, d.created_at), d.created_at, d.id) AS tenant_position
                 FROM deliveries d
                 JOIN events current_event ON current_event.id = d.event_id
@@ -53,8 +55,6 @@ public class DeliveryQueue {
                 JOIN tenant_locks tl ON tl.id = t.id
                 WHERE ((d.status = 'PENDING' AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= now()))
                    OR (d.status = 'RETRY_WAIT' AND d.next_attempt_at <= now()))
-                AND (SELECT count(*) FROM deliveries active JOIN events active_event ON active_event.id = active.event_id
-                     WHERE active_event.tenant_id = current_event.tenant_id AND active.status = 'PROCESSING') < t.max_in_flight
                 AND NOT EXISTS (
                     SELECT 1
                     FROM deliveries earlier
@@ -69,6 +69,7 @@ public class DeliveryQueue {
             ), candidates AS MATERIALIZED (
                 SELECT d.id
                 FROM deliveries d JOIN ranked r ON r.id = d.id
+                WHERE r.tenant_position <= r.tenant_slots
                 ORDER BY floor((r.tenant_position - 1)::numeric / r.scheduler_weight), r.tenant_id, r.tenant_position
                 FOR UPDATE OF d SKIP LOCKED
                 LIMIT ?
@@ -81,14 +82,14 @@ public class DeliveryQueue {
                     lease_token = gen_random_uuid()
                 FROM candidates c
                 WHERE d.id = c.id
-                RETURNING d.id, d.event_id, d.endpoint_id, d.attempt_count, d.lease_token
+                RETURNING d.id, d.event_id, d.endpoint_id, d.attempt_count, d.retry_count, d.lease_token
             ), attempts AS (
                 INSERT INTO delivery_attempts (id, delivery_id, attempt_number, started_at)
                 SELECT gen_random_uuid(), c.id, c.attempt_count, now()
                 FROM claimed c
                 RETURNING delivery_id
             )
-            SELECT c.id, c.event_id, c.endpoint_id, c.lease_token, c.attempt_count,
+            SELECT c.id, c.event_id, c.endpoint_id, c.lease_token, c.attempt_count, c.retry_count,
                    ep.url, ep.rate_limit_capacity, ep.rate_limit_per_second, ep.concurrency_limit,
                    e.event_type, e.payload::text AS payload,
                    (SELECT es.encrypted_secret
@@ -132,7 +133,8 @@ public class DeliveryQueue {
                 rs.getString("payload"),
                 rs.getInt("rate_limit_capacity"),
                 rs.getDouble("rate_limit_per_second"),
-                rs.getInt("concurrency_limit")), batchSize, leaseTimeoutMs);
+                rs.getInt("concurrency_limit"),
+                rs.getInt("retry_count")), batchSize, leaseTimeoutMs);
     }
 
     @Transactional
@@ -152,15 +154,17 @@ public class DeliveryQueue {
     @Transactional
     public boolean recordResult(ClaimedDelivery delivery, DeliveryResult result, Instant retryAt) {
         boolean success = result.succeeded();
-        boolean dead = !success && delivery.attemptNumber() >= maxAttempts;
+        boolean retryAfter = !success && result.retryAfter() != null && result.retryAfter().isAfter(Instant.now());
+        boolean dead = !success && !retryAfter && delivery.retryCount() + 1 >= maxAttempts;
         String status = success ? "SUCCEEDED" : dead ? "DEAD" : "RETRY_WAIT";
         Timestamp nextAttempt = success || dead ? null : Timestamp.from(retryAt);
         Timestamp completedAt = success || dead ? Timestamp.from(Instant.now()) : null;
         int updated = jdbc.update("""
                 UPDATE deliveries
-                SET status = ?, next_attempt_at = ?, completed_at = ?, lease_until = NULL, lease_token = NULL
+                SET status = ?, retry_count = CASE WHEN ? THEN retry_count ELSE retry_count + 1 END,
+                    next_attempt_at = ?, completed_at = ?, lease_until = NULL, lease_token = NULL
                 WHERE id = ? AND status = 'PROCESSING' AND lease_token = ?
-                """, status, nextAttempt, completedAt, delivery.deliveryId(), delivery.leaseToken());
+                """, status, retryAfter, nextAttempt, completedAt, delivery.deliveryId(), delivery.leaseToken());
         if (updated == 0) return false;
 
         String errorMessage = result.errorMessage();

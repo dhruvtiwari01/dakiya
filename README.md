@@ -50,3 +50,8 @@ The API profile is active by default. From `backend/`, start a worker-only proce
 - Stage 5: tenant fairness, adaptive concurrency, secret rotation, quarantine, dry-run replay, failure classification, and the receiver library.
 - Stage 6: metrics, Prometheus/Grafana, the chaos receiver, admin dashboard, and load-test scripts.
 - Stage 7: final docs and CI refinements.
+
+## Stage 5A — in progress
+
+- Tenant claims are interleaved with configurable weights and capped by each tenant's in-flight limit.
+- Endpoint concurrency uses Redis leases and AIMD adjustments; Retry-After supports delta-seconds and HTTP-date values.
