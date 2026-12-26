@@ -190,6 +190,8 @@ public class DeliveryQueue {
 
     @Transactional
     public boolean recordResult(ClaimedDelivery delivery, DeliveryResult result, Instant retryAt) {
+        // Serialize same-event outcomes so concurrent endpoint failures cannot miss the quarantine threshold.
+        jdbc.queryForObject("SELECT id FROM events WHERE id = ? FOR UPDATE", UUID.class, delivery.eventId());
         boolean success = result.succeeded();
         boolean retryAfter = !success && result.retryAfter() != null && result.retryAfter().isAfter(Instant.now());
         boolean dead = !success && !retryAfter && delivery.retryCount() + 1 >= maxAttempts;
