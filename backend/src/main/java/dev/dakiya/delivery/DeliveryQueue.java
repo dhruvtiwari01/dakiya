@@ -158,7 +158,8 @@ public class DeliveryQueue {
         if (values == null) throw new IllegalStateException("Endpoint has no active signing secret");
         Object[] encoded = (Object[]) values.getArray();
         List<byte[]> decoded = new java.util.ArrayList<>(encoded.length);
-        for (Object value : encoded) decoded.add(java.util.Base64.getDecoder().decode(value.toString()));
+        // PostgreSQL wraps long base64 values, so the MIME decoder must ignore its line breaks.
+        for (Object value : encoded) decoded.add(java.util.Base64.getMimeDecoder().decode(value.toString()));
         if (decoded.isEmpty()) throw new IllegalStateException("Endpoint has no active signing secret");
         return List.copyOf(decoded);
     }
