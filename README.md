@@ -50,26 +50,28 @@ The API profile is active by default. From `backend/`, start a worker-only proce
 - Tenant claims are interleaved with configurable weights and capped by each tenant's in-flight limit.
 - Endpoint concurrency uses Redis leases and AIMD adjustments; Retry-After supports delta-seconds and HTTP-date values.
 - Tenant weights and in-flight caps are stored in PostgreSQL. Concurrency defaults are configured with `DAKIYA_CONCURRENCY_INITIAL`, `DAKIYA_CONCURRENCY_MAX`, and `DAKIYA_CONCURRENCY_SUCCESS_WINDOW`.
-- GitHub Actions ran 31 tests with no failures, errors, or skips. The local full verify run could not start Testcontainers because Docker was unavailable.
+- The earlier Stage 5A CI run executed 31 tests. Two receiver-based Stage 5A audit cases were added afterward and are included in the combined Stage 5 CI verification below.
 
 ## Stage 5B — done
 
 - Endpoint signing secrets can be rotated through tenant-scoped APIs. The new secret is returned once; the prior active secret overlaps for `DAKIYA_SECRET_OVERLAP_HOURS` (default 24) and delivery signatures include all active versions in one comma-separated header.
 - Secret metadata reports creation, expiry, and status without returning secret values. Old secrets can be retired early, and the worker profile retires expired rows on a scheduled job.
 - Events are quarantined after a delivery becomes DEAD or payload responses 400/422 occur on `DAKIYA_QUARANTINE_ENDPOINT_THRESHOLD` distinct endpoints (default 2). Remaining queued deliveries are paused; tenant-scoped APIs list, release, or discard quarantined events.
-- Stage 5B integration tests use PostgreSQL/Redis Testcontainers and local HTTP receivers. Tests are written, NOT executed locally; CI verification is pending.
+- Stage 5B integration tests use PostgreSQL/Redis Testcontainers and local HTTP receivers. Tests are written, NOT executed locally; they were verified in the combined CI run below.
 
 ## Stage 5C — done
 
 - `POST /api/dry-runs` sends up to 50 tenant-owned events to a validated test URL, signs them with a fresh one-time secret, and records each status, latency, and failure category. It does not create or update real deliveries, attempt logs, circuit breakers, or endpoint rate-limit state. A Redis tenant rate limit is configured by `DAKIYA_DRY_RUN_MAX_PER_MINUTE`.
 - Worker attempts store a failure category. `GET /api/endpoints/{id}/failure-breakdown?from=...&to=...` returns category counts, the most common category, and its static suggested fix.
-- Stage 5C tests include local receiver and Testcontainers coverage. Tests are written, NOT executed locally; CI verification is pending.
+- Stage 5C tests include local receiver and Testcontainers coverage. Tests are written, NOT executed locally; they were verified in the combined CI run below.
 
 ## Stage 5D — done
 
 - Added the plain Java 21 receiver SDK under `tools/receiver-sdk`. It verifies current and overlapping signatures, enforces timestamp tolerance, and includes an expiring in-memory event idempotency store.
 - Backend and SDK signing tests read the shared known HMAC vector from `docs/signature-test-vectors.json`.
-- The GitHub Actions workflow verifies both Maven projects. The SDK's 5 tests ran locally with no failures; the backend Testcontainers suite awaits CI verification.
+- The GitHub Actions workflow verifies both Maven projects. The SDK's 5 tests ran locally with no failures; the backend Testcontainers suite was verified in the combined CI run below.
+
+The combined Stage 5 GitHub Actions run executed 41 backend tests and 5 SDK tests with no failures, errors, or skips. Backend Testcontainers tests were not executed locally.
 
 ## What's next
 

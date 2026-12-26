@@ -47,6 +47,7 @@
 - Redis sorted-set leases bound endpoint concurrency across workers; expired scores are removed during acquisition, so a crashed worker cannot retain a slot indefinitely. HTTP work remains outside the PostgreSQL transaction.
 - Endpoint concurrency is persisted in PostgreSQL. AIMD increments after a configured consecutive-success window and halves on 429, 5xx, or timeout, with a floor of one and configured ceiling.
 - `Retry-After` seconds and RFC 1123 dates set the next due time. A new retry counter excludes these server-directed waits from the retry budget while the actual HTTP attempt remains logged.
+- Tenant claims first bound each tenant's candidate rows by its available in-flight slots, then interleave those small candidate lists. A partial index on processing deliveries supports the shared in-flight count.
 - Verification limitation: local Testcontainers integration tests require Docker, which is unavailable in the current environment. CI is the required integration verification path.
 
 ## Stage 5B — signing-secret rotation and poison-event quarantine
