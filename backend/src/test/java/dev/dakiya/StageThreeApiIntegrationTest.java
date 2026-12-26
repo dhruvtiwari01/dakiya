@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer;
 import dev.dakiya.worker.DeliveryWorker;
 import dev.dakiya.endpoint.EndpointService;
 import dev.dakiya.event.EventService;
+import dev.dakiya.signing.HmacSigner;
 import dev.dakiya.tenant.ApiKeyService;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -14,12 +15,14 @@ import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -51,6 +54,7 @@ class StageThreeApiIntegrationTest {
         registry.add("dakiya.allow-local-endpoints", () -> true);
         registry.add("dakiya.replay.cooldown-seconds", () -> 60);
         registry.add("dakiya.replay.max-batch-size", () -> 2);
+        registry.add("dakiya.dry-run.max-per-minute", () -> 2);
         registry.add("dakiya.worker.batch-size", () -> 10);
         registry.add("dakiya.worker.lease-timeout-ms", () -> 5000);
     }
@@ -60,7 +64,9 @@ class StageThreeApiIntegrationTest {
     @Autowired EventService events;
     @Autowired DeliveryWorker worker;
     @Autowired JdbcTemplate jdbc;
+    @Autowired StringRedisTemplate redis;
     @Autowired ObjectMapper mapper;
+    @Autowired HmacSigner signer;
     @Autowired MockMvc mvc;
     private final List<HttpServer> servers = new ArrayList<>();
 
@@ -173,6 +179,199 @@ class StageThreeApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(1))
                 .andExpect(jsonPath("$.content[0].status").value("DEAD"));
+    }
+
+    @Test
+    void rotatedSecretsAreBothSentDuringOverlapAndEarlyRetirementStopsOldSignature() throws Exception {
+        var tenant = apiKeys.createTenant("Secret rotation tenant");
+        var otherTenant = apiKeys.createTenant("Secret rotation outsider");
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<String> signature = new AtomicReference<>();
+        AtomicReference<String> timestamp = new AtomicReference<>();
+        AtomicReference<String> body = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/rotate", exchange -> {
+            calls.incrementAndGet();
+            signature.set(exchange.getRequestHeaders().getFirst("Dakiya-Signature"));
+            timestamp.set(exchange.getRequestHeaders().getFirst("Dakiya-Timestamp"));
+            body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            exchange.sendResponseHeaders(204, -1);
+            exchange.close();
+        });
+        server.start();
+        servers.add(server);
+        var endpoint = endpoints.create(tenant.id(), "http://127.0.0.1:" + server.getAddress().getPort() + "/rotate", "rotation test");
+        UUID oldSecretId = jdbc.queryForObject("SELECT id FROM endpoint_secrets WHERE endpoint_id = ?", UUID.class, endpoint.id());
+        mvc.perform(post("/api/endpoints/{id}/secrets/rotate", endpoint.id())
+                        .header("Authorization", bearer(otherTenant.apiKey())))
+                .andExpect(status().isNotFound());
+        String rotationJson = mvc.perform(post("/api/endpoints/{id}/secrets/rotate", endpoint.id())
+                        .header("Authorization", bearer(tenant.apiKey())))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String rotatedSecret = mapper.readTree(rotationJson).get("signingSecret").asText();
+        var firstEvent = events.accept(tenant.id(), "rotate-overlap", "rotation.event", null, mapper.readTree("{\"phase\":1}"));
+
+        assertEquals(1, worker.runBatch());
+        assertEquals(2, signature.get().split(",").length);
+        assertTrue(signer.verify(rotatedSecret.getBytes(StandardCharsets.UTF_8), timestamp.get(), body.get().getBytes(StandardCharsets.UTF_8), signature.get(), Instant.ofEpochSecond(Long.parseLong(timestamp.get()))));
+        assertTrue(signer.verify(endpoint.signingSecret().getBytes(StandardCharsets.UTF_8), timestamp.get(), body.get().getBytes(StandardCharsets.UTF_8), signature.get(), Instant.ofEpochSecond(Long.parseLong(timestamp.get()))));
+
+        String metadata = mvc.perform(get("/api/endpoints/{id}/secrets", endpoint.id()).header("Authorization", bearer(tenant.apiKey())))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertFalse(metadata.contains(endpoint.signingSecret()));
+        assertFalse(metadata.contains(rotatedSecret));
+        mvc.perform(get("/api/endpoints/{id}/secrets", endpoint.id()).header("Authorization", bearer(otherTenant.apiKey())))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/endpoints/{id}/secrets/{secretId}/retire", endpoint.id(), oldSecretId)
+                        .header("Authorization", bearer(otherTenant.apiKey())))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/endpoints/{id}/secrets/{secretId}/retire", endpoint.id(), oldSecretId)
+                        .header("Authorization", bearer(tenant.apiKey())))
+                .andExpect(status().isNoContent());
+
+        events.accept(tenant.id(), "rotate-retired", "rotation.event", null, mapper.readTree("{\"phase\":2}"));
+        assertEquals(1, worker.runBatch());
+        assertEquals(1, signature.get().split(",").length);
+        assertFalse(signer.verify(endpoint.signingSecret().getBytes(StandardCharsets.UTF_8), timestamp.get(), body.get().getBytes(StandardCharsets.UTF_8), signature.get(), Instant.ofEpochSecond(Long.parseLong(timestamp.get()))));
+    }
+
+    @Test
+    void poisonEventsQuarantinePauseReleaseAndDiscardTenantScoped() throws Exception {
+        var tenant = apiKeys.createTenant("Poison owner");
+        var otherTenant = apiKeys.createTenant("Poison outsider");
+        var receiver = statusReceiver(400);
+        var endpointOne = endpoints.create(tenant.id(), receiver.url(), "poison one");
+        var endpointTwo = endpoints.create(tenant.id(), receiver.url(), "poison two");
+        var event = events.accept(tenant.id(), "poison-quarantine", "payload.invalid", null, mapper.readTree("{\"bad\":true}"));
+
+        assertEquals(2, worker.runBatch());
+        assertNotNull(jdbc.queryForObject("SELECT quarantined_at FROM events WHERE id = ?", java.sql.Timestamp.class, event.eventId()));
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM deliveries WHERE event_id = ? AND status = 'PAUSED'", Integer.class, event.eventId()));
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM delivery_attempts a JOIN deliveries d ON d.id = a.delivery_id WHERE d.event_id = ? AND a.failure_category = 'HTTP_4XX'", Integer.class, event.eventId()));
+        mvc.perform(get("/api/events/quarantined").header("Authorization", bearer(tenant.apiKey())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].reason").value("PAYLOAD_REJECTED_BY_ENDPOINTS"));
+        mvc.perform(get("/api/events/quarantined").header("Authorization", bearer(otherTenant.apiKey())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()", org.hamcrest.Matchers.is(0)));
+        mvc.perform(post("/api/events/quarantined/{id}/release", event.eventId()).header("Authorization", bearer(otherTenant.apiKey())))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/events/quarantined/{id}/release", event.eventId()).header("Authorization", bearer(tenant.apiKey())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.deliveriesChanged").value(2));
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM deliveries WHERE event_id = ? AND status = 'PENDING' AND attempt_count = 0 AND retry_count = 0", Integer.class, event.eventId()));
+
+        jdbc.update("UPDATE events SET quarantined_at = now(), quarantine_reason = 'TEST' WHERE id = ?", event.eventId());
+        jdbc.update("UPDATE deliveries SET status = 'PAUSED' WHERE event_id = ?", event.eventId());
+        mvc.perform(post("/api/events/quarantined/{id}/discard", event.eventId()).header("Authorization", bearer(tenant.apiKey())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.deliveriesChanged").value(2));
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM deliveries WHERE event_id = ? AND status = 'CANCELLED'", Integer.class, event.eventId()));
+    }
+
+    @Test
+    void dryRunSignsToLocalReceiverAndLeavesRealDeliveryStateUntouched() throws Exception {
+        var tenant = apiKeys.createTenant("Dry run tenant");
+        AtomicReference<String> dryHeader = new AtomicReference<>();
+        AtomicReference<String> signature = new AtomicReference<>();
+        AtomicReference<String> timestamp = new AtomicReference<>();
+        AtomicReference<String> receivedBody = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/dry", exchange -> {
+            dryHeader.set(exchange.getRequestHeaders().getFirst("Dakiya-Dry-Run"));
+            signature.set(exchange.getRequestHeaders().getFirst("Dakiya-Signature"));
+            timestamp.set(exchange.getRequestHeaders().getFirst("Dakiya-Timestamp"));
+            receivedBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            exchange.sendResponseHeaders(204, -1);
+            exchange.close();
+        });
+        server.start();
+        servers.add(server);
+        var endpoint = endpoints.create(tenant.id(), "http://127.0.0.1:" + server.getAddress().getPort() + "/dry", "dry run source");
+        var event = events.accept(tenant.id(), "dry-run-source", "dry.event", null, mapper.readTree("{\"dry\":true}"));
+        UUID deliveryId = jdbc.queryForObject("SELECT id FROM deliveries WHERE event_id = ?", UUID.class, event.eventId());
+        int attemptsBefore = jdbc.queryForObject("SELECT count(*) FROM delivery_attempts WHERE delivery_id = ?", Integer.class, deliveryId);
+        int breakerRowsBefore = jdbc.queryForObject("SELECT count(*) FROM endpoint_circuit_breakers WHERE endpoint_id = ?", Integer.class, endpoint.id());
+        String endpointRateKey = "dakiya:rate-limit:endpoint:" + endpoint.id();
+
+        String response = mvc.perform(post("/api/dry-runs").header("Authorization", bearer(tenant.apiKey()))
+                        .contentType("application/json").content(mapper.writeValueAsBytes(
+                                new dev.dakiya.delivery.DryRunController.Request("http://127.0.0.1:" + server.getAddress().getPort() + "/dry",
+                                        List.of(event.eventId()), null, null, null))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.results[0].statusCode").value(204))
+                .andReturn().getResponse().getContentAsString();
+        String drySecret = mapper.readTree(response).get("dryRunSecret").asText();
+        assertEquals("true", dryHeader.get());
+        assertTrue(signer.verify(drySecret.getBytes(StandardCharsets.UTF_8), timestamp.get(), receivedBody.get().getBytes(StandardCharsets.UTF_8), signature.get(), Instant.ofEpochSecond(Long.parseLong(timestamp.get()))));
+        assertEquals("PENDING", jdbc.queryForObject("SELECT status FROM deliveries WHERE id = ?", String.class, deliveryId));
+        assertEquals(0, jdbc.queryForObject("SELECT attempt_count FROM deliveries WHERE id = ?", Integer.class, deliveryId));
+        assertEquals(attemptsBefore, jdbc.queryForObject("SELECT count(*) FROM delivery_attempts WHERE delivery_id = ?", Integer.class, deliveryId));
+        assertEquals(breakerRowsBefore, jdbc.queryForObject("SELECT count(*) FROM endpoint_circuit_breakers WHERE endpoint_id = ?", Integer.class, endpoint.id()));
+        assertFalse(Boolean.TRUE.equals(redis.hasKey(endpointRateKey)));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM dry_run_results WHERE event_id = ?", Integer.class, event.eventId()));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM dry_runs WHERE tenant_id = ? AND id::text LIKE ?", Integer.class, tenant.id(), "%" + drySecret + "%"));
+    }
+
+    @Test
+    void dryRunRejectsPrivateUrlsAndFailureBreakdownIsTenantScopedIncludingEmpty() throws Exception {
+        var tenant = apiKeys.createTenant("Failure category tenant");
+        var outsider = apiKeys.createTenant("Failure category outsider");
+        var receiver = statusReceiver(429);
+        var endpoint = endpoints.create(tenant.id(), receiver.url(), "429 category receiver");
+        var event = events.accept(tenant.id(), "category-429", "category.event", null, mapper.readTree("{}"));
+        UUID deliveryId = jdbc.queryForObject("SELECT id FROM deliveries WHERE event_id = ?", UUID.class, event.eventId());
+
+        mvc.perform(post("/api/dry-runs").header("Authorization", bearer(tenant.apiKey()))
+                        .contentType("application/json").content(mapper.writeValueAsBytes(
+                                new dev.dakiya.delivery.DryRunController.Request("http://10.5.4.3/hook", List.of(event.eventId()), null, null, null))))
+                .andExpect(status().isBadRequest());
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM dry_runs", Integer.class));
+
+        assertEquals(1, worker.runBatch());
+        assertEquals("HTTP_429", jdbc.queryForObject("SELECT failure_category FROM delivery_attempts WHERE delivery_id = ?", String.class, deliveryId));
+        String from = Instant.now().minusSeconds(60).toString();
+        String to = Instant.now().plusSeconds(60).toString();
+        mvc.perform(get("/api/endpoints/{id}/failure-breakdown", endpoint.id()).header("Authorization", bearer(tenant.apiKey()))
+                        .param("from", from).param("to", to))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.categories[0].category").value("HTTP_429"))
+                .andExpect(jsonPath("$.mostCommonCategory").value("HTTP_429"))
+                .andExpect(jsonPath("$.suggestedFix").isNotEmpty());
+        mvc.perform(get("/api/endpoints/{id}/failure-breakdown", endpoint.id()).header("Authorization", bearer(outsider.apiKey()))
+                        .param("from", from).param("to", to)).andExpect(status().isNotFound());
+        var cleanEndpoint = endpoints.create(tenant.id(), receiver.url(), "empty category endpoint");
+        mvc.perform(get("/api/endpoints/{id}/failure-breakdown", cleanEndpoint.id()).header("Authorization", bearer(tenant.apiKey()))
+                        .param("from", from).param("to", to))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.categories.length()", org.hamcrest.Matchers.is(0)))
+                .andExpect(jsonPath("$.mostCommonCategory").doesNotExist());
+    }
+
+    @Test
+    void dryRunsAreRateLimitedPerTenant() throws Exception {
+        var tenant = apiKeys.createTenant("Dry run limited tenant");
+        var otherTenant = apiKeys.createTenant("Other dry run tenant");
+        String url = "http://127.0.0.1:12345/hook";
+        var request = new dev.dakiya.delivery.DryRunController.Request(url, List.of(), "no.match", null, null);
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post("/api/dry-runs").header("Authorization", bearer(tenant.apiKey()))
+                            .contentType("application/json").content(mapper.writeValueAsBytes(request)))
+                    .andExpect(status().isOk());
+        }
+        mvc.perform(post("/api/dry-runs").header("Authorization", bearer(tenant.apiKey()))
+                        .contentType("application/json").content(mapper.writeValueAsBytes(request)))
+                .andExpect(status().isTooManyRequests());
+        mvc.perform(post("/api/dry-runs").header("Authorization", bearer(otherTenant.apiKey()))
+                        .contentType("application/json").content(mapper.writeValueAsBytes(request)))
+                .andExpect(status().isOk());
+    }
+
+    private Receiver statusReceiver(int statusCode) throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/hook", exchange -> {
+            calls.incrementAndGet();
+            exchange.getRequestBody().readAllBytes();
+            exchange.sendResponseHeaders(statusCode, -1);
+            exchange.close();
+        });
+        server.start();
+        servers.add(server);
+        return new Receiver("http://127.0.0.1:" + server.getAddress().getPort() + "/hook", calls);
     }
 
     private DeadDelivery createDeadDelivery(UUID tenantId, String endpointUrl, String eventType) throws Exception {

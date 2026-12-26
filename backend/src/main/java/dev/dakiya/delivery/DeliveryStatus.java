@@ -9,7 +9,9 @@ public enum DeliveryStatus {
     PROCESSING,
     SUCCEEDED,
     RETRY_WAIT,
-    DEAD;
+    DEAD,
+    PAUSED,
+    CANCELLED;
 
     public static DeliveryStatus parse(String value) {
         if (value == null || value.isBlank()) return null;

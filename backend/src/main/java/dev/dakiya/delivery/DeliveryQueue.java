@@ -24,13 +24,14 @@ public class DeliveryQueue {
                 SET finished_at = now(),
                     latency_ms = GREATEST(0, (extract(epoch FROM (now() - a.started_at)) * 1000)::bigint),
                     error_type = 'WORKER_CRASH',
+                    failure_category = 'TIMEOUT',
                     error_message = 'Worker lease expired'
                 FROM expired e
                 WHERE a.delivery_id = e.id
                   AND a.attempt_number = e.attempt_count
                   AND a.finished_at IS NULL
                 RETURNING a.delivery_id
-            )
+            ), recovered AS (
             UPDATE deliveries d
             SET status = CASE WHEN e.retry_count + 1 >= ? THEN 'DEAD' ELSE 'PENDING' END,
                 retry_count = e.retry_count + 1,
@@ -40,6 +41,16 @@ public class DeliveryQueue {
             FROM expired e
             LEFT JOIN attempts a ON a.delivery_id = e.id
             WHERE d.id = e.id
+            RETURNING d.id, d.event_id, d.status
+            ), quarantined_events AS (
+                UPDATE events target_event SET quarantined_at = COALESCE(target_event.quarantined_at, now()),
+                    quarantine_reason = COALESCE(target_event.quarantine_reason, 'DELIVERY_DEAD')
+                FROM recovered r WHERE r.event_id = target_event.id AND r.status = 'DEAD'
+                RETURNING target_event.id
+            )
+            UPDATE deliveries paused SET status = 'PAUSED', lease_until = NULL, lease_token = NULL
+            FROM quarantined_events qe
+            WHERE paused.event_id = qe.id AND paused.status IN ('PENDING', 'RETRY_WAIT')
             """;
 
     private static final String CLAIM_READY = """
@@ -55,6 +66,7 @@ public class DeliveryQueue {
                 JOIN tenant_locks tl ON tl.id = t.id
                 WHERE ((d.status = 'PENDING' AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= now()))
                    OR (d.status = 'RETRY_WAIT' AND d.next_attempt_at <= now()))
+                AND current_event.quarantined_at IS NULL
                 AND NOT EXISTS (
                     SELECT 1
                     FROM deliveries earlier
@@ -92,11 +104,13 @@ public class DeliveryQueue {
             SELECT c.id, c.event_id, c.endpoint_id, c.lease_token, c.attempt_count, c.retry_count,
                    ep.url, ep.rate_limit_capacity, ep.rate_limit_per_second, ep.concurrency_limit,
                    e.event_type, e.payload::text AS payload,
-                   (SELECT es.encrypted_secret
+                   ARRAY(SELECT encode(es.encrypted_secret, 'base64')
                     FROM endpoint_secrets es
                     WHERE es.endpoint_id = ep.id
+                      AND es.retired_at IS NULL
+                      AND (es.expires_at IS NULL OR es.expires_at > now())
                     ORDER BY es.created_at DESC
-                    LIMIT 1) AS encrypted_endpoint_secret
+                   ) AS encrypted_endpoint_secrets
             FROM claimed c
             JOIN attempts a ON a.delivery_id = c.id
             JOIN endpoints ep ON ep.id = c.endpoint_id
@@ -106,15 +120,18 @@ public class DeliveryQueue {
     private final JdbcTemplate jdbc;
     private final int maxAttempts;
     private final long leaseTimeoutMs;
+    private final int quarantineEndpointThreshold;
 
     public DeliveryQueue(
             JdbcTemplate jdbc,
             @Value("${dakiya.worker.max-attempts:5}") int maxAttempts,
-            @Value("${dakiya.worker.lease-timeout-ms:120000}") long leaseTimeoutMs) {
-        if (maxAttempts < 1 || leaseTimeoutMs < 1) throw new IllegalArgumentException("Worker limits must be positive");
+            @Value("${dakiya.worker.lease-timeout-ms:120000}") long leaseTimeoutMs,
+            @Value("${dakiya.quarantine.endpoint-threshold:2}") int quarantineEndpointThreshold) {
+        if (maxAttempts < 1 || leaseTimeoutMs < 1 || quarantineEndpointThreshold < 1) throw new IllegalArgumentException("Worker limits must be positive");
         this.jdbc = jdbc;
         this.maxAttempts = maxAttempts;
         this.leaseTimeoutMs = leaseTimeoutMs;
+        this.quarantineEndpointThreshold = quarantineEndpointThreshold;
     }
 
     @Transactional
@@ -126,7 +143,7 @@ public class DeliveryQueue {
                 rs.getObject("event_id", UUID.class),
                 rs.getObject("endpoint_id", UUID.class),
                 rs.getObject("lease_token", UUID.class),
-                rs.getBytes("encrypted_endpoint_secret"),
+                decodeSecrets(rs.getArray("encrypted_endpoint_secrets")),
                 rs.getInt("attempt_count"),
                 rs.getString("url"),
                 rs.getString("event_type"),
@@ -135,6 +152,15 @@ public class DeliveryQueue {
                 rs.getDouble("rate_limit_per_second"),
                 rs.getInt("concurrency_limit"),
                 rs.getInt("retry_count")), batchSize, leaseTimeoutMs);
+    }
+
+    private List<byte[]> decodeSecrets(java.sql.Array values) throws java.sql.SQLException {
+        if (values == null) throw new IllegalStateException("Endpoint has no active signing secret");
+        Object[] encoded = (Object[]) values.getArray();
+        List<byte[]> decoded = new java.util.ArrayList<>(encoded.length);
+        for (Object value : encoded) decoded.add(java.util.Base64.getDecoder().decode(value.toString()));
+        if (decoded.isEmpty()) throw new IllegalStateException("Endpoint has no active signing secret");
+        return List.copyOf(decoded);
     }
 
     @Transactional
@@ -171,10 +197,34 @@ public class DeliveryQueue {
         if (errorMessage != null && errorMessage.length() > 512) errorMessage = errorMessage.substring(0, 512);
         jdbc.update("""
                 UPDATE delivery_attempts
-                SET finished_at = ?, status_code = ?, latency_ms = ?, error_type = ?, error_message = ?
+                SET finished_at = ?, status_code = ?, latency_ms = ?, error_type = ?, error_message = ?, failure_category = ?
                 WHERE delivery_id = ? AND attempt_number = ? AND finished_at IS NULL
                 """, Timestamp.from(Instant.now()), result.statusCode(), result.latencyMs(), result.errorType(),
-                errorMessage, delivery.deliveryId(), delivery.attemptNumber());
+                errorMessage, FailureClassifier.classify(result.statusCode(), result.errorType()),
+                delivery.deliveryId(), delivery.attemptNumber());
+        if (dead || result.statusCode() != null && (result.statusCode() == 400 || result.statusCode() == 422)
+                && countPayloadFailures(delivery.eventId()) >= quarantineEndpointThreshold) {
+            quarantine(delivery.eventId(), dead ? "DELIVERY_DEAD" : "PAYLOAD_REJECTED_BY_ENDPOINTS");
+        }
+        jdbc.update("""
+                UPDATE deliveries d SET status = 'PAUSED', next_attempt_at = NULL
+                FROM events e WHERE d.event_id = e.id AND d.id = ? AND e.quarantined_at IS NOT NULL
+                  AND d.status IN ('PENDING', 'RETRY_WAIT')
+                """, delivery.deliveryId());
         return true;
+    }
+
+    private int countPayloadFailures(UUID eventId) {
+        Integer count = jdbc.queryForObject("""
+                SELECT count(DISTINCT d.endpoint_id)
+                FROM deliveries d JOIN delivery_attempts a ON a.delivery_id = d.id
+                WHERE d.event_id = ? AND a.status_code IN (400, 422)
+                """, Integer.class, eventId);
+        return count == null ? 0 : count;
+    }
+
+    private void quarantine(UUID eventId, String reason) {
+        jdbc.update("UPDATE events SET quarantined_at = COALESCE(quarantined_at, now()), quarantine_reason = COALESCE(quarantine_reason, ?) WHERE id = ?", reason, eventId);
+        jdbc.update("UPDATE deliveries SET status = 'PAUSED', lease_until = NULL, lease_token = NULL WHERE event_id = ? AND status IN ('PENDING', 'RETRY_WAIT')", eventId);
     }
 }

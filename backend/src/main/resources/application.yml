@@ -36,6 +36,12 @@ dakiya:
   replay:
     cooldown-seconds: ${DAKIYA_REPLAY_COOLDOWN_SECONDS:60}
     max-batch-size: ${DAKIYA_REPLAY_MAX_BATCH_SIZE:100}
+  secret-rotation:
+    overlap-hours: ${DAKIYA_SECRET_OVERLAP_HOURS:24}
+  quarantine:
+    endpoint-threshold: ${DAKIYA_QUARANTINE_ENDPOINT_THRESHOLD:2}
+  dry-run:
+    max-per-minute: ${DAKIYA_DRY_RUN_MAX_PER_MINUTE:10}
   circuit-breaker:
     failure-threshold: ${DAKIYA_CIRCUIT_BREAKER_FAILURE_THRESHOLD:5}
     open-duration-ms: ${DAKIYA_CIRCUIT_BREAKER_OPEN_DURATION_MS:30000}
