@@ -144,3 +144,86 @@
 1. **How does the claim cap avoid races?** Workers briefly lock tenant rows during the transactional claim, so another claim skips those tenants until the in-flight count is committed.
 2. **Why use Redis sorted sets for endpoint slots?** Each delivery has a lease expiry score, allowing the next worker to prune crashed workers and enforce the shared limit atomically.
 3. **How does Retry-After interact with retries?** The request remains in the attempt log, while its separate retry counter is unchanged and its next due time follows the receiver's delay.
+
+## Stage 5B — secret rotation and poison-event quarantine
+
+### Built
+
+- Added V6 secret expiry/retirement and event quarantine columns, plus `PAUSED` and `CANCELLED` delivery states.
+- Added tenant-scoped secret rotation, metadata, and early-retirement APIs. Delivery headers now include all unexpired and unretired secret signatures during overlap.
+- Added scheduled secret expiry cleanup and claim-time filtering so expired secrets are not used even if the API profile runs without a worker.
+- Added quarantine detection on DEAD and on payload 400/422 responses across the configured number of distinct endpoints. Added tenant-scoped list, release, and discard APIs.
+- Added local receiver integration coverage for overlap verification, early retirement, metadata secrecy, poison threshold, pause, release, discard, and cross-tenant access. Tests are written, NOT executed locally.
+
+### Five key design decisions
+
+1. Keep prior expiry deadlines stable during repeated rotations so a later rotation does not extend an older key's validity.
+2. Filter active signing secrets in the delivery claim and check validity at send preparation, while keeping secret values encrypted at rest.
+3. Keep secret metadata separate from ciphertext so list responses cannot expose credentials.
+4. Pause only pending and retry-wait deliveries on quarantine; already completed attempt records remain intact.
+5. Release resets paused delivery counters, while discard cancels non-successful deliveries and preserves successful history.
+
+### CI failures
+
+- No CI run has been started for Stage 5B yet. The first local test-compile exposed a missing `AtomicReference` test import; added the import before the final compile check.
+
+### Interview questions
+
+1. **How can a receiver accept both old and new keys during rotation?** Dakiya signs the same timestamp and body with every active key and places the versioned signatures in one comma-separated header.
+2. **Why is the overlap deadline not extended by another rotation?** Keeping the first deadline bounds how long an older key remains accepted even if rotations happen repeatedly.
+3. **Why pause deliveries instead of deleting them during quarantine?** Paused rows retain event history and can be safely released or discarded by a tenant operator.
+
+## Stage 5C — dry-run replay and failure classification
+
+### Built
+
+- Added V7 dry-run tables and attempt failure categories, including a backfill for earlier attempts.
+- Added the tenant-scoped dry-run API with event-id or event-type/time selection, a 50-event maximum, validated test destinations, one-time HMAC secrets, stored reports, and a per-tenant Redis request limit.
+- Added static failure-category suggestions and a tenant-scoped endpoint/time-window breakdown API.
+- Added Testcontainers tests for no mutation to real delivery state, private URL rejection, rate limits, category storage, tenant scope, and empty breakdowns. Tests are written, NOT executed locally.
+
+### Five key design decisions
+
+1. Keep dry-run HTTP requests outside the delivery worker so they cannot consume real queue capacity or mutate breaker and endpoint rate state.
+2. Validate the URL on request and again in the sender's active DNS resolver to cover changes between selection and connect.
+3. Return a new signing secret once and never store it; only run metadata and event-level outcomes are persisted.
+4. Apply dry-run limits per tenant in Redis so workers and API instances share the same fixed-window count.
+5. Store failure categories on attempts but derive suggested fixes from static code at read time so wording stays uniform and no suggestion text needs migration.
+
+### CI failures
+
+- No Stage 5C CI run has been started yet. No CI failures have been observed for this part.
+
+### Interview questions
+
+1. **Why does a dry run avoid the delivery queue?** It must report what a request would do without incrementing attempts, affecting ordering, or changing protection state for real traffic.
+2. **How is a dry-run URL protected from DNS rebinding?** The normal URL policy checks it before the run, and the HTTP client's resolver checks the actual address list again before connecting.
+3. **Why store a category separately from a suggested fix?** A stable category supports counts and filtering, while the short fix text can change without rewriting attempt history.
+
+## Stage 5D — receiver SDK
+
+### Built
+
+- Added the independent plain Java 21 `tools/receiver-sdk` Maven project and wrapper scripts.
+- Added a result-based signature verifier for multiple rotation signatures, timestamp tolerance, and constant-time digest comparison.
+- Added an expiring in-memory idempotency interface and implementation keyed by event id.
+- Added `docs/signature-test-vectors.json` and made both backend and SDK tests read the same known vector. Added the SDK test project to the GitHub Actions workflow.
+- The 5 SDK tests ran locally with no failures. Backend Testcontainers tests are written, NOT executed locally.
+
+### Five key design decisions
+
+1. Keep the SDK free of Spring and runtime dependencies so it can fit a plain Java receiver.
+2. Return a typed failure reason for bad input instead of throwing from request verification.
+3. Check every secret against every well-formed signature during rotation and use constant-time byte comparison.
+4. Inject a `Clock` into the idempotency implementation to make expiry tests deterministic.
+5. Document that the in-memory implementation is process-local and that production receivers can supply a durable implementation through the same interface.
+
+### CI failures
+
+- No Stage 5D CI run has been started yet. No CI failures have been observed for this part.
+
+### Interview questions
+
+1. **Why verify the raw body bytes?** JSON parsing and serialization can change whitespace or property order, which would produce a different HMAC input.
+2. **Why compare every rotation key?** During overlap either the current or previous key can authenticate a delivery, without revealing which key matched through an early exit.
+3. **What limitation does the in-memory idempotency store have?** A process restart or a second receiver instance has separate state, so durable deployments should implement the interface with shared storage.

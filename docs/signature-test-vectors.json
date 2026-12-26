@@ -1,0 +1,10 @@
+{
+  "vectors": [
+    {
+      "secret": "stage5d-vector-secret",
+      "timestamp": "1700000000",
+      "body": "{\"event\":\"payment.created\",\"id\":7}",
+      "signature": "v1=be8d1de1196c2df12ee7b2f8c3116a380cd66413721548d05ca049c2b89b8934"
+    }
+  ]
+}

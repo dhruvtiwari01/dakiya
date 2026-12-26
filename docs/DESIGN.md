@@ -48,3 +48,26 @@
 - Endpoint concurrency is persisted in PostgreSQL. AIMD increments after a configured consecutive-success window and halves on 429, 5xx, or timeout, with a floor of one and configured ceiling.
 - `Retry-After` seconds and RFC 1123 dates set the next due time. A new retry counter excludes these server-directed waits from the retry budget while the actual HTTP attempt remains logged.
 - Verification limitation: local Testcontainers integration tests require Docker, which is unavailable in the current environment. CI is the required integration verification path.
+
+## Stage 5B — signing-secret rotation and poison-event quarantine
+
+- V6 adds expiry/retirement metadata to endpoint secrets and quarantine metadata to events. Delivery states `PAUSED` and `CANCELLED` keep quarantined work out of the claim query without deleting attempt history.
+- A rotation sets an expiry on the current secret and inserts a fresh encrypted secret. Existing expiry deadlines are not extended by later rotations. Delivery claims load only unretired, unexpired secrets; the sender decrypts them briefly and emits each HMAC as one `v1=` member.
+- Secret expiry is enforced at claim time and a worker-profile scheduled task marks expired rows retired. This means API-only deployments still stop signing with expired rows even when no worker scheduler is active.
+- Quarantine triggers on any DEAD delivery or once 400/422 attempts span the configured number of distinct endpoints. It pauses only pending and retry-wait work. Release clears quarantine and resets paused delivery attempt counters; discard cancels all non-successful deliveries.
+- The early-retire API accepts only an overlapping old secret, preventing accidental retirement of the current secret. Secret metadata never includes ciphertext or plaintext.
+- Known limitation: a request already in flight when quarantine occurs can finish; the delivery lease token prevents it from changing a delivery after an operator changes its state.
+
+## Stage 5C — dry-run replay and failure classification
+
+- Dry runs are synchronous, tenant-scoped API requests capped at 50 events. They select event ids or a type/time filter, validate the test URL before recording the run, and use the same DNS validation again in the HTTP client's resolver immediately before connect.
+- A dry-run secret is generated once per request, returned once, and never persisted. Dry-run sends use a separate sender method and do not claim deliveries or invoke the breaker, endpoint token bucket, adaptive concurrency, or real attempt logger.
+- PostgreSQL stores run metadata and per-event status, latency, and failure category. Redis applies a fixed-window per-tenant request limit. The test URL is not stored.
+- Failure categories are stored on normal worker attempts and mapped to fixed text at read time. Historical attempts receive a category backfill in V7. Existing detailed `error_type` remains available.
+- Known limitation: dry runs run synchronously, so caller latency includes receiver response time for each selected event.
+
+## Stage 5D — Java receiver SDK
+
+- The SDK is an independent Java 21 Maven project with only JUnit as a test dependency. Signature verification uses the timestamp and exact raw body bytes, compares all supplied signatures in constant time, and returns a reason instead of throwing for malformed request values.
+- The in-memory idempotency implementation stores expiry by Dakiya event id and atomically admits only the first duplicate inside the window. Its entries are process-local and are lost on restart; applications needing durable or cross-instance deduplication should implement the interface with shared storage.
+- Backend and SDK tests read the same vector file so the signature format is checked on both sides.

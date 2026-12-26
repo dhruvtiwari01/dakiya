@@ -2,6 +2,9 @@ package dev.dakiya.signing;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -32,5 +35,18 @@ class HmacSignerTest {
         HmacSigner signer = new HmacSigner(300);
         String signature = signer.sign(SECRET, TIMESTAMP, BODY);
         assertTrue(signer.verify(SECRET, TIMESTAMP, BODY, "v1=00," + signature, NOW));
+    }
+
+    @Test
+    void backendUsesThePublishedReceiverSdkVector() throws Exception {
+        var vector = new ObjectMapper().readTree(Files.readString(Path.of("..", "docs", "signature-test-vectors.json")))
+                .get("vectors").get(0);
+        byte[] secret = vector.get("secret").asText().getBytes(StandardCharsets.UTF_8);
+        String timestamp = vector.get("timestamp").asText();
+        byte[] body = vector.get("body").asText().getBytes(StandardCharsets.UTF_8);
+        String signature = vector.get("signature").asText();
+        HmacSigner signer = new HmacSigner(300);
+        assertEquals(signature, signer.sign(secret, timestamp, body));
+        assertTrue(signer.verify(secret, timestamp, body, signature, Instant.ofEpochSecond(Long.parseLong(timestamp))));
     }
 }

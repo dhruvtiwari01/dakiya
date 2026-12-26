@@ -15,3 +15,6 @@ jobs:
           cache: maven
           cache-dependency-path: backend/pom.xml
       - run: ./mvnw --batch-mode verify
+      - name: Verify plain Java receiver SDK
+        run: ./mvnw --batch-mode verify
+        working-directory: tools/receiver-sdk
