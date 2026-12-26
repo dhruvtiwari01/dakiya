@@ -56,14 +56,21 @@ public class DeliveryQueue {
     private static final String CLAIM_READY = """
             WITH tenant_locks AS MATERIALIZED (
                 SELECT id FROM tenants ORDER BY id FOR UPDATE SKIP LOCKED
+            ), active_counts AS MATERIALIZED (
+                SELECT active_event.tenant_id, count(*) AS in_flight
+                FROM deliveries active
+                JOIN events active_event ON active_event.id = active.event_id
+                WHERE active.status = 'PROCESSING'
+                GROUP BY active_event.tenant_id
             ), ranked AS MATERIALIZED (
                 SELECT d.id, current_event.tenant_id, t.scheduler_weight,
-                       GREATEST(0, t.max_in_flight - (SELECT count(*) FROM deliveries active JOIN events active_event ON active_event.id = active.event_id WHERE active_event.tenant_id = current_event.tenant_id AND active.status = 'PROCESSING')) AS tenant_slots,
+                       GREATEST(0, t.max_in_flight - COALESCE(active_counts.in_flight, 0)) AS tenant_slots,
                        row_number() OVER (PARTITION BY current_event.tenant_id ORDER BY COALESCE(d.next_attempt_at, d.created_at), d.created_at, d.id) AS tenant_position
                 FROM deliveries d
                 JOIN events current_event ON current_event.id = d.event_id
                 JOIN tenants t ON t.id = current_event.tenant_id
                 JOIN tenant_locks tl ON tl.id = t.id
+                LEFT JOIN active_counts ON active_counts.tenant_id = current_event.tenant_id
                 WHERE ((d.status = 'PENDING' AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= now()))
                    OR (d.status = 'RETRY_WAIT' AND d.next_attempt_at <= now()))
                 AND current_event.quarantined_at IS NULL
