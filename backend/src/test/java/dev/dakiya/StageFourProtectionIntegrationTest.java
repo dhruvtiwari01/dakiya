@@ -296,16 +296,16 @@ class StageFourProtectionIntegrationTest {
         Receiver receiver = receiver(204, 0);
         var tenant = apiKeys.createTenant("AIMD receiver tenant");
         var endpoint = endpoint(tenant.id(), receiver.url(), 100, 1000);
-        jdbc.update("UPDATE endpoints SET concurrency_limit = 1 WHERE id = ?", endpoint.id());
+        jdbc.update("UPDATE endpoints SET concurrency_limit = 10 WHERE id = ?", endpoint.id());
         for (int i = 0; i < 10; i++) createDelivery(tenant.id(), endpoint.id(), "healthy-" + i, null);
 
         assertEquals(10, worker.runBatch());
-        assertEquals(2, breaker.health(tenant.id(), endpoint.id()).concurrencyLimit());
+        assertEquals(11, breaker.health(tenant.id(), endpoint.id()).concurrencyLimit());
 
         receiver.status().set(503);
         UUID failingDelivery = createDelivery(tenant.id(), endpoint.id(), "failing-after-growth", null);
         assertEquals(1, worker.runBatch());
-        assertEquals(1, breaker.health(tenant.id(), endpoint.id()).concurrencyLimit());
+        assertEquals(5, breaker.health(tenant.id(), endpoint.id()).concurrencyLimit());
         assertEquals("RETRY_WAIT", deliveryStatus(failingDelivery));
     }
 
