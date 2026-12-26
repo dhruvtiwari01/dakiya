@@ -71,7 +71,7 @@ The API profile is active by default. From `backend/`, start a worker-only proce
 - Backend and SDK signing tests read the shared known HMAC vector from `docs/signature-test-vectors.json`.
 - The GitHub Actions workflow verifies both Maven projects. The SDK's 5 tests ran locally with no failures; the backend Testcontainers suite was verified in the combined CI run below.
 
-The combined Stage 5 GitHub Actions run executed 41 backend tests and 5 SDK tests with no failures, errors, or skips. Backend Testcontainers tests were not executed locally.
+The combined Stage 5 GitHub Actions run `51955531855` executed 41 backend tests and 5 SDK tests with no failures, errors, or skips. Backend Testcontainers tests were not executed locally.
 
 ## What's next
 

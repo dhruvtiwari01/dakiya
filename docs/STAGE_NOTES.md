@@ -171,6 +171,7 @@
 - Run `51906923715`: two simultaneous 400 responses for one event each saw an incomplete distinct-endpoint count, so quarantine did not trigger. Locked the event row while recording each result in `a42dd8a`.
 - Run `51907501175`: the fairness test used equal weights and a single large batch, and the 10,000-row tenant filled the observed claims before the assertion saw the smaller tenant. Updated the fixture to configure the small tenant's weight and use four concurrent bounded claims; it still checks the 10,000-row backlog and the other tenant's cap.
 - Run `51907142827`: passed. The combined CI job ran 41 backend and 5 SDK tests with no failures, errors, or skips.
+- Follow-up run `51955531855`: passed with the weighted fairness fixture; 41 backend tests and 5 SDK tests, no failures, errors, or skips.
 - Local compile review first found a missing `AtomicReference` import and a duplicate switch case; both were fixed before the final backend compile check. The 14 selected backend unit tests and all 5 SDK tests ran locally with no failures; backend Testcontainers tests were not executed locally.
 
 ### Interview questions
