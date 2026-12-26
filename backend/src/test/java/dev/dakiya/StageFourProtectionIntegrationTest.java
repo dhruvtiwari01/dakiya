@@ -257,6 +257,7 @@ class StageFourProtectionIntegrationTest {
         var endpointA = endpoint(tenantA.id(), receiver.url(), 100, 1000);
         var endpointB = endpoint(tenantB.id(), receiver.url(), 100, 1000);
         jdbc.update("UPDATE tenants SET max_in_flight = 3 WHERE id = ?", tenantA.id());
+        jdbc.update("UPDATE tenants SET scheduler_weight = 3 WHERE id = ?", tenantB.id());
         jdbc.update("""
                 INSERT INTO events (id, tenant_id, idempotency_key, event_type, ordering_key, payload)
                 SELECT gen_random_uuid(), ?, 'bulk-a-' || n, 'test.event', NULL, '{}'::jsonb FROM generate_series(1, 10000) n
@@ -280,7 +281,7 @@ class StageFourProtectionIntegrationTest {
             CountDownLatch start = new CountDownLatch(1);
             List<Future<Integer>> claims = new ArrayList<>();
             for (int i = 0; i < 4; i++) claims.add(workers.submit(() -> {
-                ready.countDown(); start.await(); return queue.claimBatch(20).size();
+                ready.countDown(); start.await(); return queue.claimBatch(4).size();
             }));
             assertTrue(ready.await(5, TimeUnit.SECONDS)); start.countDown();
             int total = 0;
