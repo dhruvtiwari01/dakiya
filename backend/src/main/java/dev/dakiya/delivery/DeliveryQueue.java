@@ -55,42 +55,45 @@ public class DeliveryQueue {
 
     private static final String CLAIM_READY = """
             WITH tenant_locks AS MATERIALIZED (
-                SELECT id FROM tenants ORDER BY id FOR UPDATE SKIP LOCKED
+                SELECT id, scheduler_weight, max_in_flight FROM tenants ORDER BY id FOR UPDATE SKIP LOCKED
             ), active_counts AS MATERIALIZED (
                 SELECT active_event.tenant_id, count(*) AS in_flight
                 FROM deliveries active
                 JOIN events active_event ON active_event.id = active.event_id
                 WHERE active.status = 'PROCESSING'
                 GROUP BY active_event.tenant_id
-            ), ranked AS MATERIALIZED (
-                SELECT d.id, current_event.tenant_id, t.scheduler_weight,
-                       GREATEST(0, t.max_in_flight - COALESCE(active_counts.in_flight, 0)) AS tenant_slots,
-                       row_number() OVER (PARTITION BY current_event.tenant_id ORDER BY COALESCE(d.next_attempt_at, d.created_at), d.created_at, d.id) AS tenant_position
-                FROM deliveries d
-                JOIN events current_event ON current_event.id = d.event_id
-                JOIN tenants t ON t.id = current_event.tenant_id
-                JOIN tenant_locks tl ON tl.id = t.id
-                LEFT JOIN active_counts ON active_counts.tenant_id = current_event.tenant_id
-                WHERE ((d.status = 'PENDING' AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= now()))
-                   OR (d.status = 'RETRY_WAIT' AND d.next_attempt_at <= now()))
-                AND current_event.quarantined_at IS NULL
-                AND NOT EXISTS (
-                    SELECT 1
-                    FROM deliveries earlier
-                    JOIN events earlier_event ON earlier_event.id = earlier.event_id
-                    WHERE earlier.endpoint_id = d.endpoint_id
-                      AND earlier_event.ordering_key = current_event.ordering_key
-                      AND current_event.ordering_key IS NOT NULL
-                      AND (earlier_event.created_at, earlier_event.id, earlier.created_at, earlier.id)
-                          < (current_event.created_at, current_event.id, d.created_at, d.id)
-                      AND earlier.status NOT IN ('SUCCEEDED', 'DEAD')
-                )
+            ), per_tenant AS MATERIALIZED (
+                -- Bounding candidates first avoids sorting a large backlog when only a few slots are available.
+                SELECT tl.id AS tenant_id, tl.scheduler_weight, candidate.id,
+                       row_number() OVER (PARTITION BY tl.id ORDER BY candidate.due_at, candidate.created_at, candidate.id) AS tenant_position
+                FROM tenant_locks tl
+                LEFT JOIN active_counts ON active_counts.tenant_id = tl.id
+                JOIN LATERAL (
+                    SELECT d.id, COALESCE(d.next_attempt_at, d.created_at) AS due_at, d.created_at
+                    FROM deliveries d
+                    JOIN events current_event ON current_event.id = d.event_id
+                    WHERE current_event.tenant_id = tl.id
+                      AND current_event.quarantined_at IS NULL
+                      AND ((d.status = 'PENDING' AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= now()))
+                        OR (d.status = 'RETRY_WAIT' AND d.next_attempt_at <= now()))
+                      AND (current_event.ordering_key IS NULL OR NOT EXISTS (
+                          SELECT 1
+                          FROM deliveries earlier
+                          JOIN events earlier_event ON earlier_event.id = earlier.event_id
+                          WHERE earlier.endpoint_id = d.endpoint_id
+                            AND earlier_event.ordering_key = current_event.ordering_key
+                            AND (earlier_event.created_at, earlier_event.id, earlier.created_at, earlier.id)
+                                < (current_event.created_at, current_event.id, d.created_at, d.id)
+                            AND earlier.status NOT IN ('SUCCEEDED', 'DEAD')
+                      ))
+                    ORDER BY COALESCE(d.next_attempt_at, d.created_at), d.created_at, d.id
+                    LIMIT GREATEST(0, tl.max_in_flight - COALESCE(active_counts.in_flight, 0))
+                    FOR UPDATE OF d SKIP LOCKED
+                ) candidate ON true
             ), candidates AS MATERIALIZED (
-                SELECT d.id
-                FROM deliveries d JOIN ranked r ON r.id = d.id
-                WHERE r.tenant_position <= r.tenant_slots
-                ORDER BY floor((r.tenant_position - 1)::numeric / r.scheduler_weight), r.tenant_id, r.tenant_position
-                FOR UPDATE OF d SKIP LOCKED
+                SELECT id
+                FROM per_tenant
+                ORDER BY floor((tenant_position - 1)::numeric / scheduler_weight), tenant_id, tenant_position
                 LIMIT ?
             ), claimed AS (
                 UPDATE deliveries d
