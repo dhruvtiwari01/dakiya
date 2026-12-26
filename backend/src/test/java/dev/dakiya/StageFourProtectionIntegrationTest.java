@@ -291,6 +291,58 @@ class StageFourProtectionIntegrationTest {
         assertTrue(jdbc.queryForObject("SELECT count(*) FROM deliveries d JOIN events e ON e.id=d.event_id WHERE e.tenant_id=? AND d.status='PROCESSING'", Integer.class, tenantB.id()) > 0);
     }
 
+    @Test
+    void healthyReceiverGrowsAndFailingReceiverShrinksConcurrency() throws Exception {
+        Receiver receiver = receiver(204, 0);
+        var tenant = apiKeys.createTenant("AIMD receiver tenant");
+        var endpoint = endpoint(tenant.id(), receiver.url(), 100, 1000);
+        jdbc.update("UPDATE endpoints SET concurrency_limit = 1 WHERE id = ?", endpoint.id());
+        for (int i = 0; i < 10; i++) createDelivery(tenant.id(), endpoint.id(), "healthy-" + i, null);
+
+        assertEquals(10, worker.runBatch());
+        assertEquals(2, breaker.health(tenant.id(), endpoint.id()).concurrencyLimit());
+
+        receiver.status().set(503);
+        UUID failingDelivery = createDelivery(tenant.id(), endpoint.id(), "failing-after-growth", null);
+        assertEquals(1, worker.runBatch());
+        assertEquals(1, breaker.health(tenant.id(), endpoint.id()).concurrencyLimit());
+        assertEquals("RETRY_WAIT", deliveryStatus(failingDelivery));
+    }
+
+    @Test
+    void retryAfterSecondsAndHttpDateDelayWithoutSpendingRetryBudget() throws Exception {
+        var tenant = apiKeys.createTenant("Retry after tenant");
+        AtomicInteger call = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        ExecutorService receiverExecutor = Executors.newVirtualThreadPerTaskExecutor();
+        server.setExecutor(receiverExecutor);
+        server.createContext("/hook", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            int n = call.incrementAndGet();
+            exchange.getResponseHeaders().add("Retry-After", n == 1 ? "120" : "Wed, 21 Oct 2037 07:28:00 GMT");
+            exchange.sendResponseHeaders(429, -1);
+            exchange.close();
+        });
+        server.start();
+        servers.add(server);
+        receiverExecutors.add(receiverExecutor);
+        var endpoint = endpoint(tenant.id(), "http://127.0.0.1:" + server.getAddress().getPort() + "/hook", 100, 1000);
+        UUID deliveryId = createDelivery(tenant.id(), endpoint.id(), "retry-after-seconds", null);
+
+        assertEquals(1, worker.runBatch());
+        assertEquals(1, jdbc.queryForObject("SELECT attempt_count FROM deliveries WHERE id = ?", Integer.class, deliveryId));
+        assertEquals(0, jdbc.queryForObject("SELECT retry_count FROM deliveries WHERE id = ?", Integer.class, deliveryId));
+        Instant secondsDue = jdbc.queryForObject("SELECT next_attempt_at FROM deliveries WHERE id = ?", java.sql.Timestamp.class, deliveryId).toInstant();
+        assertTrue(secondsDue.isAfter(Instant.now().plusSeconds(100)));
+
+        jdbc.update("UPDATE deliveries SET status = 'PENDING', next_attempt_at = now() WHERE id = ?", deliveryId);
+        assertEquals(1, worker.runBatch());
+        assertEquals(2, jdbc.queryForObject("SELECT attempt_count FROM deliveries WHERE id = ?", Integer.class, deliveryId));
+        assertEquals(0, jdbc.queryForObject("SELECT retry_count FROM deliveries WHERE id = ?", Integer.class, deliveryId));
+        Instant dateDue = jdbc.queryForObject("SELECT next_attempt_at FROM deliveries WHERE id = ?", java.sql.Timestamp.class, deliveryId).toInstant();
+        assertEquals(Instant.parse("2037-10-21T07:28:00Z"), dateDue);
+    }
+
     private EndpointService.Created endpoint(UUID tenantId, String url, int capacity, double refill) {
         return endpoints.create(tenantId, url, "Stage 4 receiver", capacity, refill);
     }
