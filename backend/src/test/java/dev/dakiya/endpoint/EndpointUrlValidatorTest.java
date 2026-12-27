@@ -24,4 +24,16 @@ class EndpointUrlValidatorTest {
         assertEquals("127.0.0.1", new EndpointUrlValidator(true, true)
                 .validate("http://127.0.0.1/hook").getHost());
     }
+
+    @Test void onlyTheConfiguredInboxTokenPathCanUseTheBuiltInPrivateAddressException() {
+        var validator = new EndpointUrlValidator(false, false, false, "http://localhost:8080");
+        assertEquals("localhost", validator.validate("http://localhost:8080/inbox/abcdefghijklmnopqrstuvwx").getHost());
+        assertThrows(IllegalArgumentException.class, () -> validator.validate("http://localhost:8080/admin"));
+    }
+
+    @Test void productionModeRequiresHttpsOnTheDefaultPort() {
+        var validator = new EndpointUrlValidator(false, false, true, "https://hooks.example.com");
+        assertThrows(IllegalArgumentException.class, () -> validator.validate("http://hooks.example.com/inbox/abcdefghijklmnopqrstuvwx"));
+        assertThrows(IllegalArgumentException.class, () -> validator.validate("https://hooks.example.com:8443/webhook"));
+    }
 }

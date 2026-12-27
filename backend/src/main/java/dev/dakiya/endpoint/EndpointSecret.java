@@ -12,7 +12,7 @@ public class EndpointSecret {
     @Column(name="retired_at") private Instant retiredAt;
     protected EndpointSecret() { }
     public EndpointSecret(UUID id, Endpoint endpoint, byte[] encryptedSecret){this.id=id;this.endpoint=endpoint;this.encryptedSecret=encryptedSecret;this.createdAt=Instant.now();}
-    public UUID getId(){return id;} public Endpoint getEndpoint(){return endpoint;} public Instant getCreatedAt(){return createdAt;} public Instant getExpiresAt(){return expiresAt;} public Instant getRetiredAt(){return retiredAt;}
+    public UUID getId(){return id;} public Endpoint getEndpoint(){return endpoint;} public byte[] getEncryptedSecret(){return encryptedSecret;} public Instant getCreatedAt(){return createdAt;} public Instant getExpiresAt(){return expiresAt;} public Instant getRetiredAt(){return retiredAt;}
     public void expiresAt(Instant value){this.expiresAt=value;}
     public void retire(Instant now){this.retiredAt=now;}
 }

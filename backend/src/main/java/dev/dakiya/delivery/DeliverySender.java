@@ -44,14 +44,7 @@ public class DeliverySender {
         this.urlValidator = urlValidator;
         this.secretCipher = secretCipher;
         this.signer = signer;
-        Dns validatingDns = hostname -> {
-            try {
-                // OkHttp uses this exact validated address list for the socket connection.
-                return urlValidator.resolveAndValidate(hostname);
-            } catch (UnknownHostException e) {
-                throw e;
-            }
-        };
+        Dns validatingDns = hostname -> urlValidator.resolveAndValidate(hostname);
         this.client = new OkHttpClient.Builder()
                 .dns(validatingDns)
                 .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
@@ -121,7 +114,8 @@ public class DeliverySender {
                     .header("Dakiya-Dry-Run", Boolean.toString(dryRun))
                     .post(RequestBody.create(body, JSON))
                     .build();
-            try (Response response = client.newCall(request).execute()) {
+            OkHttpClient requestClient = client.newBuilder().dns(hostname -> urlValidator.resolveAndValidate(hostname, urlValidator.isInboxUri(uri))).build();
+            try (Response response = requestClient.newCall(request).execute()) {
                 int status = response.code();
                 String errorType = status >= 200 && status < 300 ? null : classifyStatus(status);
                 String errorMessage = errorType == null ? null : "Receiver returned HTTP " + status;

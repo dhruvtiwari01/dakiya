@@ -1,6 +1,7 @@
 package dev.dakiya.endpoint;
 
 import dev.dakiya.tenant.*;
+import dev.dakiya.tenant.TenantQuotaService;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -8,18 +9,18 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class EndpointService {
-    private final EndpointRepository endpoints; private final EndpointSecretRepository secrets; private final TenantRepository tenants; private final SecretCipher cipher; private final EndpointUrlValidator validator;
+    private final EndpointRepository endpoints; private final EndpointSecretRepository secrets; private final TenantRepository tenants; private final SecretCipher cipher; private final EndpointUrlValidator validator; private final TenantQuotaService quotas;
     private final int defaultRateLimitCapacity;
     private final double defaultRateLimitPerSecond;
     private final long secretOverlapHours;
     public EndpointService(EndpointRepository endpoints, EndpointSecretRepository secrets, TenantRepository tenants,
-            SecretCipher cipher, EndpointUrlValidator validator,
+            SecretCipher cipher, EndpointUrlValidator validator, TenantQuotaService quotas,
             @Value("${dakiya.rate-limit.default-capacity:100}") int defaultRateLimitCapacity,
             @Value("${dakiya.rate-limit.default-refill-per-second:10}") double defaultRateLimitPerSecond,
             @Value("${dakiya.secret-rotation.overlap-hours:24}") long secretOverlapHours) {
         if (defaultRateLimitCapacity < 1 || !Double.isFinite(defaultRateLimitPerSecond) || defaultRateLimitPerSecond <= 0) throw new IllegalArgumentException("Default rate limit values must be positive");
         if (secretOverlapHours < 1) throw new IllegalArgumentException("Secret overlap hours must be positive");
-        this.endpoints=endpoints; this.secrets=secrets; this.tenants=tenants; this.cipher=cipher; this.validator=validator;
+        this.endpoints=endpoints; this.secrets=secrets; this.tenants=tenants; this.cipher=cipher; this.validator=validator; this.quotas=quotas;
         this.defaultRateLimitCapacity=defaultRateLimitCapacity; this.defaultRateLimitPerSecond=defaultRateLimitPerSecond;
         this.secretOverlapHours=secretOverlapHours;
     }
@@ -27,6 +28,7 @@ public class EndpointService {
         return create(tenantId, url, description, defaultRateLimitCapacity, defaultRateLimitPerSecond);
     }
     @Transactional public Created create(UUID tenantId, String url, String description, Integer capacity, Double perSecond) {
+        quotas.lockAndCheckEndpoint(tenantId);
         int bucketCapacity = capacity == null ? defaultRateLimitCapacity : capacity;
         double refill = perSecond == null ? defaultRateLimitPerSecond : perSecond;
         if (bucketCapacity < 1 || !Double.isFinite(refill) || refill <= 0) throw new IllegalArgumentException("Rate limit values must be positive");

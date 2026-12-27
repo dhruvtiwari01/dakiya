@@ -18,7 +18,8 @@ public class ApiKeyService {
 
     @Transactional
     public CreatedTenant createTenant(String name) {
-        Tenant tenant = tenants.save(new Tenant(UUID.randomUUID(), name, Instant.now()));
+        Tenant tenant = tenants.save(new Tenant(UUID.randomUUID(), name, Instant.now(), false, null,
+                Base64.getUrlEncoder().withoutPadding().encodeToString(random.generateSeed(24))));
         byte[] raw = new byte[32];
         random.nextBytes(raw);
         String secret = "dk_" + Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
@@ -26,10 +27,25 @@ public class ApiKeyService {
         return new CreatedTenant(tenant.getId(), tenant.getName(), secret);
     }
 
+    @Transactional
+    public CreatedDemoTenant createDemoTenant(Instant expiresAt) {
+        byte[] token = new byte[24];
+        random.nextBytes(token);
+        String inboxToken = Base64.getUrlEncoder().withoutPadding().encodeToString(token);
+        Tenant tenant = tenants.save(new Tenant(UUID.randomUUID(), "Dakiya demo", Instant.now(), true, expiresAt, inboxToken));
+        byte[] raw = new byte[32];
+        random.nextBytes(raw);
+        String secret = "dk_" + Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+        keys.save(new ApiKey(UUID.randomUUID(), tenant, hash(secret), "demo", Instant.now()));
+        return new CreatedDemoTenant(tenant.getId(), tenant.getName(), secret, expiresAt, inboxToken);
+    }
+
     @Transactional(readOnly = true)
     public UUID authenticate(String presented) {
         if (presented == null || presented.isBlank()) return null;
-        return keys.findByKeyHashAndRevokedAtIsNull(hash(presented)).map(key -> key.getTenant().getId()).orElse(null);
+        return keys.findByKeyHashAndRevokedAtIsNull(hash(presented))
+                .filter(key -> key.getTenant().getExpiresAt() == null || key.getTenant().getExpiresAt().isAfter(Instant.now()))
+                .map(key -> key.getTenant().getId()).orElse(null);
     }
 
     private byte[] hash(String key) {
@@ -37,4 +53,5 @@ public class ApiKeyService {
         catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
     }
     public record CreatedTenant(UUID id, String name, String apiKey) { }
+    public record CreatedDemoTenant(UUID id, String name, String apiKey, Instant expiresAt, String inboxToken) { }
 }

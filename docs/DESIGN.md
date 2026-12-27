@@ -72,3 +72,13 @@
 - The SDK is an independent Java 21 Maven project with only JUnit as a test dependency. Signature verification uses the timestamp and exact raw body bytes, compares all supplied signatures in constant time, and returns a reason instead of throwing for malformed request values.
 - The in-memory idempotency implementation stores expiry by Dakiya event id and atomically admits only the first duplicate inside the window. Its entries are process-local and are lost on restart; applications needing durable or cross-instance deduplication should implement the interface with shared storage.
 - Backend and SDK tests read the same vector file so the signature format is checked on both sides.
+
+## Stage 8A — demo workspace, inbox, summary, and production safeguards
+
+- Demo creation combines a Redis fixed-window count keyed by a one-way IP digest with a PostgreSQL transaction advisory lock around the live-tenant count. This keeps abuse limits and the global cap shared across app instances without persisting client IP addresses.
+- Demo quota checks lock the tenant row in the same transaction as endpoint or event creation. Idempotency lookup happens before event quota accounting so a valid duplicate is still idempotent.
+- Demo expiry is checked during API-key authentication and request handling, then asynchronous API-profile cleanup removes related tenant data in bounded batches.
+- The inbox has an unguessable per-tenant token. Only its exact configured origin and `/inbox/{token}` path receives the built-in private-address exception; the sender performs address validation again immediately before connect. Inbox body size and rolling request count are bounded.
+- Summary values are derived with tenant-filtered PostgreSQL queries. Daily chart buckets are read from delivery rows; the UI does not invent activity values.
+- CORS is opt-in by origin list. The `prod` profile requires HTTPS endpoint URLs, forbids wildcard CORS, disables local endpoints, and binds actuator management to loopback. The API-key filter lets CORS preflight requests reach Spring's CORS handler.
+

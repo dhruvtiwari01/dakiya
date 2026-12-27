@@ -77,3 +77,12 @@ The combined Stage 5 GitHub Actions run `51955531855` executed 41 backend tests 
 
 - Stage 6: metrics, Prometheus/Grafana, chaos receiver, admin dashboard, and load-test scripts.
 - Stage 7: final docs and CI refinements.
+
+## Stage 8A — demo workspace and receiver
+
+- Added expiring demo tenants with per-IP creation limiting, a shared live-demo cap, and configurable endpoint, daily event, and payload-size quotas.
+- Added an authenticated request inbox with bounded retention, sensitive header redaction, and captured-signature verification. The built-in receiver is the only configured exception to endpoint private-address blocking.
+- Added a tenant-scoped summary API with success rate, p95 attempt latency, pending count, queue lag, recent failures, and persisted daily activity buckets.
+- Added allowlisted CORS configuration and a `prod` profile that requires HTTPS, disables local endpoints, rejects wildcard CORS, and binds management endpoints to loopback.
+- Six Testcontainers integration tests are written, NOT executed locally. Backend source and test-source compilation were verified; 16 backend unit tests ran. The full Maven run could not start Testcontainers because Docker is unavailable here.
+

@@ -1,0 +1,12 @@
+dakiya:
+  production-safety: true
+  allow-http-endpoints: false
+  allow-local-endpoints: false
+management:
+  server:
+    port: ${DAKIYA_MANAGEMENT_PORT:9090}
+    address: ${DAKIYA_MANAGEMENT_ADDRESS:127.0.0.1}
+  endpoints:
+    web:
+      exposure:
+        include: health,info

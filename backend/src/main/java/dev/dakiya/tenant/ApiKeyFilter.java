@@ -14,7 +14,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class ApiKeyFilter extends OncePerRequestFilter {
     private final ApiKeyService service;
     public ApiKeyFilter(ApiKeyService service) { this.service = service; }
-    @Override protected boolean shouldNotFilter(HttpServletRequest request) { return request.getRequestURI().equals("/api/tenants") || request.getRequestURI().startsWith("/actuator/") || request.getRequestURI().startsWith("/swagger-ui") || request.getRequestURI().startsWith("/v3/api-docs"); }
+    @Override protected boolean shouldNotFilter(HttpServletRequest request) { String path=request.getRequestURI(); return request.getMethod().equals("OPTIONS") || path.equals("/api/tenants") || path.equals("/api/demo-tenants") || path.startsWith("/inbox/") || path.startsWith("/actuator/") || path.startsWith("/swagger-ui") || path.startsWith("/v3/api-docs"); }
     @Override protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain) throws ServletException, IOException {
         String header = request.getHeader("Authorization");
         String key = header != null && header.startsWith("Bearer ") ? header.substring(7) : null;

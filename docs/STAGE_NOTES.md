@@ -234,3 +234,32 @@
 1. **Why verify the raw body bytes?** JSON parsing and serialization can change whitespace or property order, which would produce a different HMAC input.
 2. **Why compare every rotation key?** During overlap either the current or previous key can authenticate a delivery, without revealing which key matched through an early exit.
 3. **What limitation does the in-memory idempotency store have?** A process restart or a second receiver instance has separate state, so durable deployments should implement the interface with shared storage.
+
+## Stage 8A — demo workspace and request inbox
+
+### Built
+
+- Added expiring demo tenants with Redis per-IP creation limits, a database-serialized live tenant cap, and configurable endpoint, daily event, and payload quotas.
+- Added a per-tenant inbox with a bounded request history, body-size limits, credential-header redaction, and HMAC verification against active endpoint secrets.
+- Added a tenant-scoped summary API with queue counts, latency percentiles, recent failures, and seven persisted daily delivery buckets.
+- Added explicit CORS allowlisting and a production profile that requires HTTPS, disables local endpoints, prevents wildcard CORS, and restricts management binding to loopback.
+- Added six Testcontainers integration test methods using a local HTTP receiver. Test sources compiled. Tests written, NOT executed: Docker is unavailable locally.
+- The full Maven run discovered 21 tests: 16 unit tests completed successfully, while the five Spring/Testcontainers integration test classes errored before executing because Testcontainers could not find Docker.
+
+### Five key design decisions
+
+1. Use Redis for per-IP rate limits and a PostgreSQL advisory lock for the shared maximum number of live demos.
+2. Lock a tenant row when applying endpoint and event quotas so concurrent requests cannot pass the same count.
+3. Check idempotency before counting a new demo event, preserving the existing duplicate-event behavior.
+4. Permit loopback only for the exact configured inbox origin and token path, then revalidate DNS when connecting.
+5. Build summary chart buckets from real delivery rows and show an empty state when no delivery data exists.
+
+### CI failures
+
+- Local `mvnw verify` failed before integration methods ran because Docker is not installed (`Could not find a valid Docker environment`). This is an environment limitation, not a test assertion failure. Full Testcontainers execution is pending GitHub Actions.
+
+### Interview questions
+
+1. **Why use a database lock for the live demo cap?** The cap must remain correct across more than one API process, so a process-local counter would not be sufficient.
+2. **Why check idempotency before a demo quota?** A retry of an event already accepted should return its existing result without charging the daily event limit again.
+3. **Why is the inbox's SSRF exception path-specific?** Allowing all requests to a private host would create an internal network access path; limiting it to the configured receiver token makes the exception narrow.
