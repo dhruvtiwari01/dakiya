@@ -8,6 +8,7 @@
 - Added a per-tenant request inbox at `POST /inbox/{token}`, with authenticated APIs to get its URL, list recent requests, and verify a captured delivery signature against the tenant's endpoint secrets. Captured request bodies are size limited; authorization, cookie, and API-key headers are redacted.
 - The built-in inbox URL is an explicit, exact-origin/path exception to private-address blocking; other URLs on that host still receive normal SSRF checks. DNS resolution is checked again by the sender.
 - Added the tenant-scoped summary API for success rate, p95 attempt latency, pending queue count, queue lag, recent failures, and seven daily delivery buckets. These are computed from the tenant's own delivery tables.
+- The summary includes a completed-delivery count so the UI can show an empty metric state instead of presenting a zero success rate or latency when there are no completed samples.
 - Added configurable CORS for API routes and a `prod` profile that requires HTTPS, disallows local endpoints, rejects wildcard CORS, and binds the management server to loopback.
 
 ## Key decisions and trade-offs

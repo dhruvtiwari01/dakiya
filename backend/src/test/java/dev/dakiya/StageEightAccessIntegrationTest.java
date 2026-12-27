@@ -182,6 +182,7 @@ class StageEightAccessIntegrationTest {
         mvc.perform(get("/api/summary").header("Authorization", "Bearer " + tenant.apiKey()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.successRate").value(0))
                 .andExpect(jsonPath("$.pendingCount").value(1))
+                .andExpect(jsonPath("$.completedDeliveryCount").value(0))
                 .andExpect(jsonPath("$.activity.length()").value(7));
         events.accept(other.id(), "other-event", "summary.test", null, read("{}"));
         assertEquals(event.eventId(), jdbc.queryForObject("SELECT id FROM events WHERE tenant_id = ?", UUID.class, tenant.id()));
