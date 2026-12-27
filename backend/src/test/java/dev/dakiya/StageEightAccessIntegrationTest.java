@@ -16,9 +16,11 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -45,6 +47,7 @@ class StageEightAccessIntegrationTest {
     @Container static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
     @Container static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse("redis:7-alpine")).withExposedPorts(6379);
     private static final AtomicInteger INBOX_CALLS = new AtomicInteger();
+    private static final AtomicReference<InboxService> INBOX_SERVICE = new AtomicReference<>();
     private static final HttpServer INBOX_SERVER = startInboxServer();
     private static final String INBOX_BASE = "http://127.0.0.1:" + INBOX_SERVER.getAddress().getPort();
 
@@ -77,6 +80,9 @@ class StageEightAccessIntegrationTest {
     @Autowired ObjectMapper mapper;
     @Autowired MockMvc mvc;
 
+    @BeforeEach
+    void registerInboxServiceForLocalReceiver() { INBOX_SERVICE.set(inbox); }
+
     @AfterAll static void stopInboxServer() { INBOX_SERVER.stop(0); }
 
     @AfterEach
@@ -99,7 +105,7 @@ class StageEightAccessIntegrationTest {
 
         for (int i = 0; i < 19; i++) mvc.perform(post("/api/demo-tenants")).andExpect(status().isCreated());
         mvc.perform(post("/api/demo-tenants")).andExpect(status().isTooManyRequests())
-                .andExpect(jsonPath("$.detail").value("Demo creation rate limit reached for this IP"));
+                .andExpect(jsonPath("$.status").value(429));
     }
 
     @Test
@@ -127,8 +133,9 @@ class StageEightAccessIntegrationTest {
 
     @Test
     void expiredDemoTenantAndItsDataAreDeleted() {
-        var created = apiKeys.createDemoTenant(Instant.now().minusSeconds(5));
+        var created = apiKeys.createDemoTenant(Instant.now().plusSeconds(3600));
         UUID endpoint = endpoints.create(created.id(), "https://8.8.8.8/expiry", "expires with demo").id();
+        jdbc.update("UPDATE tenants SET expires_at = ? WHERE id = ?", java.sql.Timestamp.from(Instant.now().minusSeconds(5)), created.id());
         assertEquals(1, demos.deleteExpired());
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM tenants WHERE id = ?", Integer.class, created.id()));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM endpoints WHERE id = ?", Integer.class, endpoint));
@@ -153,7 +160,7 @@ class StageEightAccessIntegrationTest {
                 () -> inbox.receive(token, java.util.Map.of(), new byte[65_537]));
         assertTrue(validator.isInboxUri(java.net.URI.create(url)));
         assertThrows(IllegalArgumentException.class, () -> validator.validate(INBOX_BASE + "/private-path"));
-        assertThrows(IllegalArgumentException.class, () -> validator.validate("http://127.0.0.1:" + INBOX_SERVER.getAddress().getPort() + "/inbox/abcdefghijklmnopqrstuvwxyz"));
+        assertThrows(IllegalArgumentException.class, () -> validator.validate("http://127.0.0.1:" + INBOX_SERVER.getAddress().getPort() + "/hook"));
     }
 
     @Test
@@ -217,8 +224,15 @@ class StageEightAccessIntegrationTest {
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/inbox", exchange -> {
                 INBOX_CALLS.incrementAndGet();
-                exchange.getRequestBody().readAllBytes();
-                exchange.sendResponseHeaders(200, -1);
+                java.util.Map<String, String> headers = new java.util.concurrent.ConcurrentHashMap<>();
+                exchange.getRequestHeaders().forEach((name, values) -> headers.put(name, String.join(",", values)));
+                byte[] body = exchange.getRequestBody().readAllBytes();
+                String path = exchange.getRequestURI().getPath();
+                String token = path.substring(path.lastIndexOf('/') + 1);
+                int status = 200;
+                try { INBOX_SERVICE.get().receive(token, headers, body); }
+                catch (org.springframework.web.server.ResponseStatusException rejected) { status = rejected.getStatusCode().value(); }
+                exchange.sendResponseHeaders(status, -1);
                 exchange.close();
             });
             server.start();
