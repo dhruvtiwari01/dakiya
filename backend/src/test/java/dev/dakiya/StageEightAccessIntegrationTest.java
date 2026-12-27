@@ -105,7 +105,8 @@ class StageEightAccessIntegrationTest {
 
         for (int i = 0; i < 19; i++) mvc.perform(post("/api/demo-tenants")).andExpect(status().isCreated());
         mvc.perform(post("/api/demo-tenants")).andExpect(status().isTooManyRequests())
-                .andExpect(jsonPath("$.status").value(429));
+                .andExpect(jsonPath("$.status").value(429))
+                .andExpect(jsonPath("$.detail").value("Demo creation rate limit reached for this IP"));
     }
 
     @Test

@@ -287,10 +287,11 @@
 ### CI failures
 
 - Run [52114954100](https://github.com/dhruvtiwari01/dakiya/actions/runs/52114954100) failed in the backend integration suite; the frontend job passed.
-  - The rate-limit test expected an undocumented `detail` field in Spring's error body. It now asserts the stable HTTP 429 and status code.
+  - The rate-limit test expected an error detail while Spring returned an empty body. The API now returns a small `{status, detail}` response for `ResponseStatusException`; the test checks both fields.
   - The expiry cleanup fixture created its endpoint after setting the tenant expiry in the past. It now creates the data first, then marks the tenant expired.
   - The private-path test passed a syntactically valid inbox token path, which the explicit built-in receiver exception correctly allowed. It now checks a non-inbox path.
   - The delivery test's local HTTP receiver returned 200 without writing a captured request to the inbox table. The local receiver now invokes the inbox service with the request it received before replying.
+- Run [52115502994](https://github.com/dhruvtiwari01/dakiya/actions/runs/52115502994) still failed because Spring's default `ResponseStatusException` handling left the response body empty, so `$.status` was absent. Added `ApiExceptionHandler` to return the status and safe reason in a JSON body, and restored an assertion for the expected 429 detail.
 
 ### Interview questions
 
