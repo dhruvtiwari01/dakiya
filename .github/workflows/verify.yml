@@ -18,3 +18,15 @@ jobs:
       - name: Verify plain Java receiver SDK
         run: ./mvnw --batch-mode verify
         working-directory: tools/receiver-sdk
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build

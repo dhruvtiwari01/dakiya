@@ -242,6 +242,7 @@
 - Added expiring demo tenants with Redis per-IP creation limits, a database-serialized live tenant cap, and configurable endpoint, daily event, and payload quotas.
 - Added a per-tenant inbox with a bounded request history, body-size limits, credential-header redaction, and HMAC verification against active endpoint secrets.
 - Added a tenant-scoped summary API with queue counts, latency percentiles, recent failures, and seven persisted daily delivery buckets.
+- Included a completed-delivery count so an empty workspace does not display an unmeasured zero success rate or latency.
 - Added explicit CORS allowlisting and a production profile that requires HTTPS, disables local endpoints, prevents wildcard CORS, and restricts management binding to loopback.
 - Added six Testcontainers integration test methods using a local HTTP receiver. Test sources compiled. Tests written, NOT executed: Docker is unavailable locally.
 - The full Maven run discovered 21 tests: 16 unit tests completed successfully, while the five Spring/Testcontainers integration test classes errored before executing because Testcontainers could not find Docker.
@@ -263,3 +264,32 @@
 1. **Why use a database lock for the live demo cap?** The cap must remain correct across more than one API process, so a process-local counter would not be sufficient.
 2. **Why check idempotency before a demo quota?** A retry of an event already accepted should return its existing result without charging the daily event limit again.
 3. **Why is the inbox's SSRF exception path-specific?** Allowing all requests to a private host would create an internal network access path; limiting it to the configured receiver token makes the exception narrow.
+
+## Stage 8B — web console
+
+### Built
+
+- Added the responsive root-level React/Vite/TypeScript console with a public landing page, API-key login, and overview, endpoints, send event, deliveries, delivery detail, dead letters, quarantine, dry run, failure insights, request bin, and settings routes.
+- Added shared loading, empty, and error states, endpoint health and signing-secret management, request-bin signature verification, delivery replay, quarantine actions, and actual daily summary chart data.
+- Added a tenant-scoped, paginated delivery listing with a status filter and event/endpoint labels so the all-deliveries view does not reuse the dead-letter API.
+- Added Tailwind setup, Radix Dialog primitives with token-styled components, React Router, TanStack Query, Recharts, lucide-react, Framer Motion, Sonner, and locally bundled DM Sans and IBM Plex Mono fonts.
+- Added two Vitest/Testing Library smoke tests and a GitHub Actions frontend job. `npm ci`, `npm test`, and `npm run build` completed locally; 2 tests passed and npm reported no dependency vulnerabilities.
+- Added a Testcontainers integration test for tenant-scoped delivery listing and status filtering. Tests written, NOT executed locally because Docker is unavailable.
+
+### Five key design decisions
+
+1. Keep the browser app separate from Spring while calling the existing backend routes directly.
+2. Keep API keys only in session storage and avoid local storage so keys disappear when the browser session ends.
+3. Use TanStack Query for remote data and invalidation after actions instead of duplicating a second local data model.
+4. Render chart values only from the tenant summary API; use empty states when the backend has no records.
+5. Split larger vendor libraries into their own chunks and honor reduced-motion preferences.
+
+### CI failures
+
+- None recorded yet. The workflow is configured to run backend, receiver SDK, and frontend checks after the combined Stage 8 push.
+
+### Interview questions
+
+1. **Why use `sessionStorage` for the API key?** It is available to the active tab but is cleared when that browser session ends, reducing how long a demo key stays in the browser.
+2. **Why is server state kept in TanStack Query?** Query caching and invalidation make updates consistent across related pages without hand-maintaining duplicate copies of API data.
+3. **Why does the chart use the summary endpoint?** It keeps the numbers tied to persisted tenant deliveries and avoids presenting sample values as real workspace activity.

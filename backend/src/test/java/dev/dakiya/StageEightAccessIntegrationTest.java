@@ -190,6 +190,24 @@ class StageEightAccessIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.pendingCount").value(2));
     }
 
+    @Test
+    void deliveryListIsTenantScopedAndSupportsStatusFilter() throws Exception {
+        var owner = apiKeys.createTenant("Delivery list owner");
+        var other = apiKeys.createTenant("Delivery list other");
+        endpoints.create(owner.id(), "https://8.8.8.8/list-owner", "owner endpoint");
+        endpoints.create(other.id(), "https://8.8.8.8/list-other", "other endpoint");
+        events.accept(owner.id(), "owner-delivery", "list.test", null, read("{}"));
+        events.accept(other.id(), "other-delivery", "list.test", null, read("{}"));
+
+        mvc.perform(get("/api/deliveries").header("Authorization", "Bearer " + owner.apiKey()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].status").value("PENDING"))
+                .andExpect(jsonPath("$.content[0].eventType").value("list.test"))
+                .andExpect(jsonPath("$.content[0].endpointUrl").value("https://8.8.8.8/list-owner"));
+        mvc.perform(get("/api/deliveries?status=SUCCEEDED").header("Authorization", "Bearer " + owner.apiKey()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+    }
+
     private com.fasterxml.jackson.databind.JsonNode read(String json) {
         try { return mapper.readTree(json); } catch (Exception e) { throw new IllegalStateException(e); }
     }

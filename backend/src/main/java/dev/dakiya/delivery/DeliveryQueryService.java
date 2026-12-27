@@ -25,7 +25,7 @@ public class DeliveryQueryService {
         if (jdbc.queryForObject("SELECT count(*) FROM events WHERE id = ? AND tenant_id = ?", Integer.class, eventId, tenantId) == 0) {
             throw new DeliveryNotFoundException();
         }
-        return page("JOIN events e ON e.id = d.event_id",
+        return page("JOIN events e ON e.id = d.event_id JOIN endpoints ep ON ep.id = d.endpoint_id",
                 "e.tenant_id = ? AND e.id = ?", List.of(tenantId, eventId), status, page, size);
     }
 
@@ -38,15 +38,19 @@ public class DeliveryQueryService {
     }
 
     public Page<DeliverySummary> deadLetters(UUID tenantId, int page, int size) {
-        return page("JOIN events e ON e.id = d.event_id", "e.tenant_id = ? AND d.status = 'DEAD'",
+        return page("JOIN events e ON e.id = d.event_id JOIN endpoints ep ON ep.id = d.endpoint_id", "e.tenant_id = ? AND d.status = 'DEAD'",
                 List.of(tenantId), null, page, size);
+    }
+
+    public Page<DeliverySummary> all(UUID tenantId, DeliveryStatus status, int page, int size) {
+        return page("JOIN events e ON e.id = d.event_id JOIN endpoints ep ON ep.id = d.endpoint_id", "e.tenant_id = ?", List.of(tenantId), status, page, size);
     }
 
     public DeliveryDetail get(UUID tenantId, UUID deliveryId) {
         List<DeliverySummary> found = jdbc.query("""
                 SELECT d.id, d.event_id, d.endpoint_id, d.status, d.attempt_count,
-                       d.created_at, d.completed_at, d.replayed_from
-                FROM deliveries d JOIN events e ON e.id = d.event_id
+                       d.created_at, d.completed_at, d.replayed_from, e.event_type, ep.url AS endpoint_url
+                FROM deliveries d JOIN events e ON e.id = d.event_id JOIN endpoints ep ON ep.id = d.endpoint_id
                 WHERE d.id = ? AND e.tenant_id = ?
                 """, (rs, row) -> summary(rs), deliveryId, tenantId);
         if (found.isEmpty()) throw new DeliveryNotFoundException();
@@ -80,7 +84,7 @@ public class DeliveryQueryService {
         rowArgs.add((long) page * boundedSize);
         List<DeliverySummary> rows = jdbc.query("""
                 SELECT d.id, d.event_id, d.endpoint_id, d.status, d.attempt_count,
-                       d.created_at, d.completed_at, d.replayed_from
+                       d.created_at, d.completed_at, d.replayed_from, e.event_type, ep.url AS endpoint_url
                 FROM deliveries d %s
                 WHERE %s
                 ORDER BY d.created_at DESC, d.id DESC
@@ -93,7 +97,8 @@ public class DeliveryQueryService {
         return new DeliverySummary(rs.getObject("id", UUID.class), rs.getObject("event_id", UUID.class),
                 rs.getObject("endpoint_id", UUID.class), DeliveryStatus.valueOf(rs.getString("status")),
                 rs.getInt("attempt_count"), instant(rs.getTimestamp("created_at")),
-                instant(rs.getTimestamp("completed_at")), rs.getObject("replayed_from", UUID.class));
+                instant(rs.getTimestamp("completed_at")), rs.getObject("replayed_from", UUID.class),
+                rs.getString("event_type"), rs.getString("endpoint_url"));
     }
 
     private java.time.Instant instant(Timestamp value) {

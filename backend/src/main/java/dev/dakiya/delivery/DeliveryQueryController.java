@@ -43,6 +43,14 @@ public class DeliveryQueryController {
         return service.deadLetters(TenantContext.requireTenantId(), page, size);
     }
 
+    @GetMapping("/deliveries")
+    public Page<DeliverySummary> all(
+            @RequestParam(required = false) String status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return service.all(TenantContext.requireTenantId(), DeliveryStatus.parse(status), page, size);
+    }
+
     @GetMapping("/deliveries/{deliveryId}")
     public DeliveryDetail get(@PathVariable UUID deliveryId) {
         return service.get(TenantContext.requireTenantId(), deliveryId);

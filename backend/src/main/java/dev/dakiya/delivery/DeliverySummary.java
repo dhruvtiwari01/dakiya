@@ -11,5 +11,7 @@ public record DeliverySummary(
         int attemptCount,
         Instant createdAt,
         Instant completedAt,
-        UUID replayedFrom) {
+        UUID replayedFrom,
+        String eventType,
+        String endpointUrl) {
 }

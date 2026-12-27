@@ -75,14 +75,31 @@ The combined Stage 5 GitHub Actions run `51955531855` executed 41 backend tests 
 
 ## What's next
 
-- Stage 6: metrics, Prometheus/Grafana, chaos receiver, admin dashboard, and load-test scripts.
-- Stage 7: final docs and CI refinements.
+- Stage 9: next planned project stage.
 
 ## Stage 8A — demo workspace and receiver
 
 - Added expiring demo tenants with per-IP creation limiting, a shared live-demo cap, and configurable endpoint, daily event, and payload-size quotas.
 - Added an authenticated request inbox with bounded retention, sensitive header redaction, and captured-signature verification. The built-in receiver is the only configured exception to endpoint private-address blocking.
 - Added a tenant-scoped summary API with success rate, p95 attempt latency, pending count, queue lag, recent failures, and persisted daily activity buckets.
+- Summary data includes a completed-delivery count so the console can show “no samples” for success rate and latency when there is nothing to measure.
 - Added allowlisted CORS configuration and a `prod` profile that requires HTTPS, disables local endpoints, rejects wildcard CORS, and binds management endpoints to loopback.
 - Six Testcontainers integration tests are written, NOT executed locally. Backend source and test-source compilation were verified; 16 backend unit tests ran. The full Maven run could not start Testcontainers because Docker is unavailable here.
+
+## Stage 8B — web console
+
+- Added a responsive React, Vite, TypeScript, Tailwind, Radix, and shadcn-style token-based console with overview, endpoints, event sending, delivery details, dead letters, quarantine, failure insights, dry runs, request bin, and settings pages.
+- The browser uses the tenant-scoped API. API keys stay in session storage, and signing secrets are shown only in one-time creation/rotation dialogs.
+- Added tenant-scoped `GET /api/deliveries` with pagination and status filtering for the full delivery history view.
+- Added Vitest and Testing Library coverage. `npm ci`, `npm test`, and `npm run build` completed locally; 2 tests passed and npm reported no dependency vulnerabilities.
+- GitHub Actions runs frontend tests and a production build alongside the backend and receiver SDK checks.
+
+Start the frontend from the repository root after starting the API:
+
+```sh
+npm ci
+npm run dev
+```
+
+Set `VITE_API_BASE_URL` when the API is not served from the Vite origin. Configure `DAKIYA_ALLOWED_ORIGINS` on the API to include the frontend origin.
 

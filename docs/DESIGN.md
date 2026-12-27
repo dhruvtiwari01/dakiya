@@ -80,5 +80,15 @@
 - Demo expiry is checked during API-key authentication and request handling, then asynchronous API-profile cleanup removes related tenant data in bounded batches.
 - The inbox has an unguessable per-tenant token. Only its exact configured origin and `/inbox/{token}` path receives the built-in private-address exception; the sender performs address validation again immediately before connect. Inbox body size and rolling request count are bounded.
 - Summary values are derived with tenant-filtered PostgreSQL queries. Daily chart buckets are read from delivery rows; the UI does not invent activity values.
+- The summary reports a completed-delivery count so the browser can distinguish a true measured zero from a missing success-rate or latency sample.
 - CORS is opt-in by origin list. The `prod` profile requires HTTPS endpoint URLs, forbids wildcard CORS, disables local endpoints, and binds actuator management to loopback. The API-key filter lets CORS preflight requests reach Spring's CORS handler.
+
+## Stage 8B — browser console
+
+- The UI is a root-level Vite app, separate from the Maven backend. `VITE_API_BASE_URL` chooses the API origin; the backend's explicit CORS origins must include the browser origin for cross-origin use.
+- API keys stay in browser `sessionStorage`, are added only to API requests, and are removed on sign-out. The login view checks a supplied key against the summary endpoint before opening the app.
+- Pages use the existing event, endpoint, delivery, replay, quarantine, dry-run, failure-insight, and inbox APIs. Charts use the new persisted summary buckets. No fake delivery-series data is shipped.
+- Added tenant-scoped `GET /api/deliveries` with status and page filters because the existing APIs only listed deliveries by event, endpoint, or dead-letter state. Delivery summaries now include event type and endpoint URL for readable table rows.
+- Radix Dialog provides keyboard-aware dialogs for endpoint creation and one-time secret display. Layouts collapse to a mobile navigation drawer and respect reduced-motion preferences.
+- Vitest and Testing Library cover public landing and login routing. GitHub Actions installs with `npm ci`, runs tests, and makes a production build.
 
