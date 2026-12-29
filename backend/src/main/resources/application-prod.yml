@@ -2,6 +2,8 @@ dakiya:
   production-safety: true
   allow-http-endpoints: false
   allow-local-endpoints: false
+  cors:
+    allowed-origins: ${DAKIYA_ALLOWED_ORIGINS:}
 management:
   server:
     port: ${DAKIYA_MANAGEMENT_PORT:9090}

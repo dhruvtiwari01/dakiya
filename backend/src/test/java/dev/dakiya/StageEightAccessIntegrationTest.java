@@ -37,6 +37,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -89,6 +90,15 @@ class StageEightAccessIntegrationTest {
     void clearData() {
         jdbc.execute("TRUNCATE dry_run_results, dry_runs, inbox_requests, delivery_attempts, deliveries, events, endpoint_circuit_breakers, endpoint_secrets, endpoints, api_keys, tenants CASCADE");
         redis.getConnectionFactory().getConnection().serverCommands().flushDb();
+    }
+
+    @Test
+    void developmentCorsAllowsTheViteOrigin() throws Exception {
+        mvc.perform(options("/api/summary")
+                        .header("Origin", "http://localhost:5173")
+                        .header("Access-Control-Request-Method", "GET"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:5173"));
     }
 
     @Test

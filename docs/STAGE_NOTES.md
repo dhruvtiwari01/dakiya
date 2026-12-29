@@ -298,3 +298,32 @@
 1. **Why use `sessionStorage` for the API key?** It is available to the active tab but is cleared when that browser session ends, reducing how long a demo key stays in the browser.
 2. **Why is server state kept in TanStack Query?** Query caching and invalidation make updates consistent across related pages without hand-maintaining duplicate copies of API data.
 3. **Why does the chart use the summary endpoint?** It keeps the numbers tied to persisted tenant deliveries and avoids presenting sample values as real workspace activity.
+
+## Stage 8C — frontend usability
+
+### Built
+
+- Changed the default theme to light with the requested neutral, blue, and amber tokens. Added persistent Light, Dark, and System choices; System follows `prefers-color-scheme` only when selected.
+- Raised body, table, button, navigation, label, and caption sizes and set minimum control hit areas. Added visible focus rings.
+- Added a lazy-loaded in-memory sample API with seeded endpoints, deliveries, attempt timelines, failures, quarantine, and inbox data. Endpoint creation, event sending, replay, quarantine release/discard, dry runs, failure analysis, inbox verification, and secret rotation operate within that sample store. A persistent banner states that no data is sent anywhere.
+- Added login guidance, return-to-route authentication, normalized API errors, an unreachable-server message and connection indicator. Corrected the event delivery query path to `/api/events/{eventId}/deliveries` to match `DeliveryQueryController`.
+- Added a Vite development proxy to `http://localhost:8080` by default and configured development CORS for `http://localhost:5173`. Production CORS still requires the explicit environment allowlist.
+- Added Vitest coverage for all 12 workspace routes in sample mode, no-network sample entry, landing anchors, the light default, login guidance, unreachable-server handling, and rejected API keys. The local Vitest run completed with 8 tests passing; the Vite production build also completed.
+
+### Design decisions and limitations
+
+1. The sample adapter is imported dynamically and selected before any `fetch`, keeping sample data separate from real tenant responses and avoiding backend/receiver traffic.
+2. The sample store exists only in memory. A refresh starts from its seed, so examples cannot be mistaken for persisted deliveries.
+3. Authentication return paths are carried in router state so query filters and fragments survive the login redirect without putting credentials in URLs.
+4. The Vite proxy handles local API calls; production direct-origin calls use `VITE_API_BASE_URL` and the backend allowlist.
+5. The requested development CORS default is the only backend configuration change in this stage; no service or API behavior changed.
+
+### CI failures
+
+- None recorded for Stage 8C at the time this entry was written.
+
+### Interview questions
+
+1. **Why is sample mode an API adapter instead of a collection of page-specific mocks?** One adapter keeps all pages on the same request path and makes the no-network boundary explicit.
+2. **Why does System theme need a separate stored value?** It distinguishes an intentional system-following preference from the light default, so the first visit never unexpectedly becomes dark.
+3. **Why preserve the original route in router state?** Users land back on the filtered or detailed page they wanted after authenticating.

@@ -43,7 +43,7 @@ dakiya:
   dry-run:
     max-per-minute: ${DAKIYA_DRY_RUN_MAX_PER_MINUTE:10}
   cors:
-    allowed-origins: ${DAKIYA_ALLOWED_ORIGINS:}
+    allowed-origins: ${DAKIYA_ALLOWED_ORIGINS:http://localhost:5173}
   inbox:
     base-url: ${DAKIYA_INBOX_BASE_URL:http://localhost:8080}
     max-body-bytes: ${DAKIYA_INBOX_MAX_BODY_BYTES:65536}

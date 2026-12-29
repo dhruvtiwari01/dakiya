@@ -92,3 +92,11 @@
 - Radix Dialog provides keyboard-aware dialogs for endpoint creation and one-time secret display. Layouts collapse to a mobile navigation drawer and respect reduced-motion preferences.
 - Vitest and Testing Library cover public landing and login routing. GitHub Actions installs with `npm ci`, runs tests, and makes a production build.
 
+## Stage 8C: frontend access and sample mode
+
+- The frontend stores a Light/Dark/System preference in local storage. New browser profiles choose Light regardless of the operating system setting; System is the only option that follows the OS preference. CSS uses a shared token set and readable minimum sizes for controls and captions.
+- Sample mode is an isolated client-side adapter loaded with a dynamic import only when selected. Its data lives in module memory, the marker/key are session-only, and each sample session gets a fresh seed. All frontend API calls branch into the adapter before `fetch`, so sample mode cannot mix tenant API data or deliver requests.
+- Local Vite requests use a development proxy to `http://localhost:8080`. `VITE_API_BASE_URL` opts into a direct API origin, while `VITE_API_PROXY_TARGET` changes the proxy destination. The API's development CORS default allows `http://localhost:5173`; the `prod` profile only uses the explicitly configured allowlist.
+- Protected routes redirect to login with the full path, query, and hash in router state. Successful authentication returns to that location. API errors are normalized before display; network failures include the configured server URL and point to sample mode.
+
+Trade-offs: sample mode provides predictable, editable UI flows without persistence, cryptographic validation, real receiver calls, or server-side quotas. Refreshing starts from its seed. Browser samples are clearly labeled and must not be treated as delivery evidence.

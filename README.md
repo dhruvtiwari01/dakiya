@@ -101,5 +101,14 @@ npm ci
 npm run dev
 ```
 
-Set `VITE_API_BASE_URL` when the API is not served from the Vite origin. Configure `DAKIYA_ALLOWED_ORIGINS` on the API to include the frontend origin.
+For local development, Vite proxies `/api` and `/inbox` to `http://localhost:8080` by default. Set `VITE_API_PROXY_TARGET` to change that target, or set `VITE_API_BASE_URL` when the browser should call a different API origin directly. The default backend CORS allowlist includes `http://localhost:5173`; production uses only `DAKIYA_ALLOWED_ORIGINS`.
+
+## Stage 8C — frontend usability
+
+- The console defaults to a light, higher-contrast theme. The theme menu offers Light, Dark, and System and remembers the selection.
+- Use **Explore with sample data** on the landing or login page to open a labeled browser-only workspace. Its in-memory API supports endpoint creation, event delivery history, replay, quarantine actions, dry runs, failure insights, request-bin examples, and signing-secret rotation. It never sends requests to Dakiya or to endpoint URLs. Reloading the page starts from the sample seed again.
+- Real API errors are shown as readable messages. A server connection indicator and unreachable-server message include the configured API URL and a sample-mode shortcut. Protected page links take the user to login and preserve the requested route.
+- The login page explains how to get a key. Start the API for a temporary live demo, paste a key from another Dakiya server, or use sample data without a server.
+
+Frontend tests cover each workspace route in sample mode, the light default, login guidance, and unreachable-server handling. `npm test` and `npm run build` verify the browser app.
 
