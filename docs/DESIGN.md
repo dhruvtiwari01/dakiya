@@ -85,7 +85,7 @@
 
 ## Stage 8B — browser console
 
-- The UI is a root-level Vite app, separate from the Maven backend. `VITE_API_BASE_URL` chooses the API origin; the backend's explicit CORS origins must include the browser origin for cross-origin use.
+- The UI lives in `frontend/`, separate from the Maven backend. `VITE_API_BASE_URL` chooses the API origin; the backend's explicit CORS origins must include the browser origin for cross-origin use.
 - API keys stay in browser `sessionStorage`, are added only to API requests, and are removed on sign-out. The login view checks a supplied key against the summary endpoint before opening the app.
 - Pages use the existing event, endpoint, delivery, replay, quarantine, dry-run, failure-insight, and inbox APIs. Charts use the new persisted summary buckets. No fake delivery-series data is shipped.
 - Added tenant-scoped `GET /api/deliveries` with status and page filters because the existing APIs only listed deliveries by event, endpoint, or dead-letter state. Delivery summaries now include event type and endpoint URL for readable table rows.

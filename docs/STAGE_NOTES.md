@@ -307,7 +307,7 @@
 - Raised body, table, button, navigation, label, and caption sizes and set minimum control hit areas. Added visible focus rings.
 - Added a lazy-loaded in-memory sample API with seeded endpoints, deliveries, attempt timelines, failures, quarantine, and inbox data. Endpoint creation, event sending, replay, quarantine release/discard, dry runs, failure analysis, inbox verification, and secret rotation operate within that sample store. A persistent banner states that no data is sent anywhere.
 - Added login guidance, return-to-route authentication, normalized API errors, an unreachable-server message and connection indicator. Corrected the event delivery query path to `/api/events/{eventId}/deliveries` to match `DeliveryQueryController`.
-- Added a Vite development proxy to `http://localhost:8080` by default and configured development CORS for `http://localhost:5173`. Production CORS still requires the explicit environment allowlist.
+- Organized the browser application under `frontend/` and updated the workflow and development instructions to use that project root. Added a Vite development proxy to `http://localhost:8080` by default and configured development CORS for `http://localhost:5173`. Production CORS still requires the explicit environment allowlist.
 - Added Vitest coverage for all 12 workspace routes in sample mode, no-network sample entry, landing anchors, the light default, login guidance, unreachable-server handling, and rejected API keys. The local Vitest run completed with 8 tests passing; the Vite production build also completed.
 
 ### Design decisions and limitations

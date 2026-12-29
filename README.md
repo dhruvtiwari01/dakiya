@@ -6,6 +6,13 @@ Dakiya is a webhook delivery platform built with Java 21, Spring Boot, PostgreSQ
 
 Default passwords in local config are for development only.
 
+## Repository layout
+
+- `backend/` contains the Spring Boot API and worker. Flyway migrations stay in `backend/src/main/resources/db/migration` so they are versioned and packaged with the application.
+- `frontend/` contains the Vite, React, and TypeScript console.
+- `tools/receiver-sdk/` contains the plain Java receiver SDK.
+- `docs/` contains architecture decisions, signature vectors, and stage notes. `docker-compose.yml` runs local infrastructure.
+
 ## Stage 1 local setup
 
 1. Copy `.env.example` to `.env` and set a base64 encoded 32-byte `DAKIYA_ENCRYPTION_KEY`.
@@ -88,20 +95,21 @@ The combined Stage 5 GitHub Actions run `51955531855` executed 41 backend tests 
 
 ## Stage 8B — web console
 
-- Added a responsive React, Vite, TypeScript, Tailwind, Radix, and shadcn-style token-based console with overview, endpoints, event sending, delivery details, dead letters, quarantine, failure insights, dry runs, request bin, and settings pages.
+- Added a responsive React, Vite, TypeScript, Tailwind, Radix, and shadcn-style token-based console under `frontend/` with overview, endpoints, event sending, delivery details, dead letters, quarantine, failure insights, dry runs, request bin, and settings pages.
 - The browser uses the tenant-scoped API. API keys stay in session storage, and signing secrets are shown only in one-time creation/rotation dialogs.
 - Added tenant-scoped `GET /api/deliveries` with pagination and status filtering for the full delivery history view.
 - Added Vitest and Testing Library coverage. `npm ci`, `npm test`, and `npm run build` completed locally; 2 tests passed and npm reported no dependency vulnerabilities.
 - GitHub Actions runs frontend tests and a production build alongside the backend and receiver SDK checks.
 
-Start the frontend from the repository root after starting the API:
+Start the frontend after starting the API:
 
 ```sh
+cd frontend
 npm ci
 npm run dev
 ```
 
-For local development, Vite proxies `/api` and `/inbox` to `http://localhost:8080` by default. Set `VITE_API_PROXY_TARGET` to change that target, or set `VITE_API_BASE_URL` when the browser should call a different API origin directly. The default backend CORS allowlist includes `http://localhost:5173`; production uses only `DAKIYA_ALLOWED_ORIGINS`.
+For local development, Vite proxies `/api` and `/inbox` to `http://localhost:8080` by default. Copy `frontend/.env.example` to `frontend/.env.local` and set `VITE_API_PROXY_TARGET` to change that target, or set `VITE_API_BASE_URL` when the browser should call a different API origin directly. The default backend CORS allowlist includes `http://localhost:5173`; production uses only `DAKIYA_ALLOWED_ORIGINS`.
 
 ## Stage 8C — frontend usability
 
