@@ -32,7 +32,6 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  Moon,
   MoreHorizontal,
   Plus,
   Radio,
@@ -63,8 +62,12 @@ import {
   body,
   clearApiKey,
   Delivery,
+  enterSampleMode,
   Endpoint,
   getApiKey,
+  getApiServerUrl,
+  isSampleMode,
+  leaveSampleMode,
   saveApiKey,
   Summary,
 } from "../api";
@@ -110,23 +113,62 @@ export default function App() {
   const [expiresAt, setExpiresAt] = useState(
     sessionStorage.getItem(demoExpiry) ?? "",
   );
-  const [dark, setDark] = useState(
-    localStorage.getItem("dakiya.theme") !== "light",
+  const [theme, setTheme] = useState(
+    localStorage.getItem("dakiya.theme") ?? "light",
   );
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const connection = useQuery({
+    queryKey: ["connection-status"],
+    queryFn: () => api<Summary>("/api/summary"),
+    enabled: Boolean(key),
+    retry: false,
+    refetchInterval: 30_000,
+  });
   useEffect(() => {
-    document.documentElement.dataset.theme = dark ? "dark" : "light";
-    localStorage.setItem("dakiya.theme", dark ? "dark" : "light");
-  }, [dark]);
+    const applyTheme = (choice: string) => {
+      const systemDark =
+        window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+      const effective =
+        choice === "system" ? (systemDark ? "dark" : "light") : choice;
+      document.documentElement.dataset.theme = effective;
+      document.documentElement.style.colorScheme = effective;
+    };
+    localStorage.setItem("dakiya.theme", theme);
+    applyTheme(theme);
+    const onSystemThemeChange = () => {
+      if (theme === "system") applyTheme(theme);
+    };
+    window
+      .matchMedia?.("(prefers-color-scheme: dark)")
+      .addEventListener("change", onSystemThemeChange);
+    return () =>
+      window
+        .matchMedia?.("(prefers-color-scheme: dark)")
+        .removeEventListener("change", onSystemThemeChange);
+  }, [theme]);
   useEffect(() => {
     const syncTheme = (event: Event) =>
-      setDark((event as CustomEvent<boolean>).detail);
+      setTheme((event as CustomEvent<string>).detail);
+    const syncSession = () => setKey(getApiKey());
     window.addEventListener("dakiya-theme-change", syncTheme);
-    return () => window.removeEventListener("dakiya-theme-change", syncTheme);
+    window.addEventListener("dakiya-session-change", syncSession);
+    return () => {
+      window.removeEventListener("dakiya-theme-change", syncTheme);
+      window.removeEventListener("dakiya-session-change", syncSession);
+    };
   }, []);
+  const startSample = () => {
+    enterSampleMode();
+    setKey(getApiKey());
+    setExpiresAt("");
+    queryClient.clear();
+    navigate("/overview");
+  };
   const logout = () => {
+    leaveSampleMode();
     clearApiKey();
     sessionStorage.removeItem(demoExpiry);
     setKey("");
@@ -144,6 +186,18 @@ export default function App() {
     return (
       <Routes>
         <Route
+          path="/"
+          element={
+            <Landing
+              onCreated={(demo) => {
+                setKey(demo.apiKey);
+                setExpiresAt(demo.expiresAt);
+              }}
+              onSample={startSample}
+            />
+          }
+        />
+        <Route
           path="/login"
           element={
             <Login
@@ -155,20 +209,11 @@ export default function App() {
                 sessionStorage.setItem(demoExpiry, d);
                 setExpiresAt(d);
               }}
+              onSample={startSample}
             />
           }
         />
-        <Route
-          path="*"
-          element={
-            <Landing
-              onCreated={(demo) => {
-                setKey(demo.apiKey);
-                setExpiresAt(demo.expiresAt);
-              }}
-            />
-          }
-        />
+        <Route path="*" element={<ProtectedRedirect />} />
       </Routes>
     );
   return (
@@ -262,22 +307,46 @@ export default function App() {
             <b>{title}</b>
           </div>
           <div className="top-actions">
-            <span className="live-pill">
-              <i /> Tenant-scoped access
+            <span
+              className={`connection-pill ${connection.error ? "connection-offline" : ""}`}
+              title={connection.error ? getApiServerUrl() : undefined}
+            >
+              <i />{" "}
+              {isSampleMode()
+                ? "Sample mode"
+                : connection.error
+                  ? "Server unavailable"
+                  : connection.isLoading
+                    ? "Checking server"
+                    : "Server connected"}
             </span>
+            <ThemeMenu value={theme} onChange={setTheme} />
             <button
               className="icon-button"
-              aria-label="Toggle color theme"
-              onClick={() => setDark(!dark)}
+              aria-label="View failed deliveries"
+              onClick={() => navigate("/deliveries?status=DEAD")}
             >
-              {dark ? <Sun size={17} /> : <Moon size={17} />}
-            </button>
-            <button className="icon-button" aria-label="Notifications">
               <Bell size={17} />
             </button>
             <span className="top-avatar">D</span>
           </div>
         </header>
+        {isSampleMode() && (
+          <div className="sample-banner" role="status">
+            <Sparkles size={16} /> <b>Sample data: nothing is sent anywhere</b>
+            <button onClick={logout}>Leave sample mode</button>
+          </div>
+        )}
+        {connection.error && !isSampleMode() && (
+          <div className="connection-message" role="alert">
+            {connection.error instanceof Error
+              ? connection.error.message
+              : `Can't reach the Dakiya server at ${getApiServerUrl()}. Start the backend, try again in a minute (it may be waking up), or explore with sample data.`}
+            <button className="button button-small" onClick={startSample}>
+              Explore with sample data
+            </button>
+          </div>
+        )}
         {expiresAt && (
           <div className="demo-banner">
             <Sparkles size={15} /> Workspace expires{" "}
@@ -325,7 +394,48 @@ export default function App() {
   );
 }
 
-function Landing({ onCreated }: { onCreated: (demo: Demo) => void }) {
+function ProtectedRedirect() {
+  const location = useLocation();
+  return (
+    <Navigate
+      to="/login"
+      replace
+      state={{ from: location, message: "Sign in to continue" }}
+    />
+  );
+}
+
+function ThemeMenu({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (theme: string) => void;
+}) {
+  return (
+    <label className="theme-menu-label">
+      <Sun size={16} aria-hidden="true" />
+      <select
+        aria-label="Theme"
+        className="theme-menu"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+        <option value="system">System</option>
+      </select>
+    </label>
+  );
+}
+
+function Landing({
+  onCreated,
+  onSample,
+}: {
+  onCreated: (demo: Demo) => void;
+  onSample: () => void;
+}) {
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
   return (
@@ -341,6 +451,7 @@ function Landing({ onCreated }: { onCreated: (demo: Demo) => void }) {
         </Link>
         <a href="#features">Product</a>
         <a href="#how">How it works</a>
+        <Link to="/login">Sign in</Link>
         <a
           className="docs-link"
           href="https://github.com/dhruvtiwari01/dakiya"
@@ -363,7 +474,14 @@ function Landing({ onCreated }: { onCreated: (demo: Demo) => void }) {
               onCreated(result);
               navigate("/overview");
             } catch (e) {
-              window.location.href = "/login";
+              navigate("/login", {
+                state: {
+                  message:
+                    e instanceof Error
+                      ? e.message
+                      : "The live demo is unavailable.",
+                },
+              });
             } finally {
               setBusy(false);
             }
@@ -400,14 +518,24 @@ function Landing({ onCreated }: { onCreated: (demo: Demo) => void }) {
                   sessionStorage.setItem(demoExpiry, result.expiresAt);
                   onCreated(result);
                   navigate("/overview");
-                } catch {
-                  navigate("/login");
+                } catch (e) {
+                  navigate("/login", {
+                    state: {
+                      message:
+                        e instanceof Error
+                          ? e.message
+                          : "The live demo is unavailable.",
+                    },
+                  });
                 } finally {
                   setBusy(false);
                 }
               }}
             >
               Try the live demo <ArrowRight size={16} />
+            </button>
+            <button className="button button-ghost" onClick={onSample}>
+              <Sparkles size={16} /> Explore with sample data
             </button>
             <a className="button button-ghost" href="#how">
               <span className="play-icon">▶</span> See how it works
@@ -594,12 +722,22 @@ function Landing({ onCreated }: { onCreated: (demo: Demo) => void }) {
               sessionStorage.setItem(demoExpiry, r.expiresAt);
               onCreated(r);
               navigate("/overview");
-            } catch {
-              navigate("/login");
+            } catch (error) {
+              navigate("/login", {
+                state: {
+                  message:
+                    error instanceof Error
+                      ? error.message
+                      : "The live demo is unavailable.",
+                },
+              });
             }
           }}
         >
           Explore the dashboard <ArrowRight size={15} />
+        </button>
+        <button className="button button-ghost" onClick={onSample}>
+          <Sparkles size={15} /> Explore with sample data
         </button>
       </section>
       <footer className="landing-footer">
@@ -641,14 +779,25 @@ function Feature({
 function Login({
   onKey,
   onExpiry,
+  onSample,
 }: {
   onKey: (key: string) => void;
   onExpiry: (date: string) => void;
+  onSample: () => void;
 }) {
   const [value, setValue] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const navigate = useNavigate();
+  const location = useLocation();
+  const loginState = location.state as {
+    from?: { pathname?: string; search?: string; hash?: string };
+    message?: string;
+  } | null;
+  const returnTo = loginState?.from;
+  const returnPath = returnTo
+    ? `${returnTo.pathname ?? "/overview"}${returnTo.search ?? ""}${returnTo.hash ?? ""}`
+    : "/overview";
   return (
     <main className="login-page">
       <Link className="brand" to="/">
@@ -669,7 +818,23 @@ function Login({
           <br />
           <span>workspace.</span>
         </h1>
-        <p>Use your API key to securely access your webhook control plane.</p>
+        <p>
+          An API key is the private credential that lets this browser access
+          your Dakiya workspace.
+        </p>
+        <ol className="login-help-steps">
+          <li>
+            <b>Try the live demo</b> to create a temporary key, or choose sample
+            data to explore without a server.
+          </li>
+          <li>
+            <b>Use your own key</b> by pasting one from your Dakiya server
+            below.
+          </li>
+        </ol>
+        {loginState?.message && (
+          <div className="notice notice-muted">{loginState.message}</div>
+        )}
         <label className="field-label">API key</label>
         <input
           aria-label="API key"
@@ -693,7 +858,7 @@ function Login({
               });
               void r;
               onKey(value);
-              navigate("/overview");
+              navigate(returnPath);
             } catch (e) {
               setError(
                 e instanceof Error
@@ -725,7 +890,7 @@ function Login({
               saveApiKey(d.apiKey);
               onKey(d.apiKey);
               onExpiry(d.expiresAt);
-              navigate("/overview");
+              navigate(returnPath);
             } catch (e) {
               setError(
                 e instanceof Error ? e.message : "Demo could not be created",
@@ -737,8 +902,12 @@ function Login({
         >
           <Sparkles size={15} /> Create a sandbox workspace
         </button>
+        <button className="button button-ghost full-button" onClick={onSample}>
+          <Sparkles size={15} /> Explore with sample data
+        </button>
         <p className="login-foot">
-          Your API key is stored only in this browser session.
+          Your API key is stored only in this browser session. Sample data stays
+          in memory and never contacts a server.
         </p>
       </section>
       <Link className="back-home" to="/">
@@ -797,6 +966,7 @@ function Loading() {
   );
 }
 function ErrorState({ error }: { error: unknown }) {
+  const navigate = useNavigate();
   return (
     <div className="empty-state error-state">
       <span>
@@ -808,6 +978,19 @@ function ErrorState({ error }: { error: unknown }) {
           ? error.message
           : "Please try again in a moment."}
       </p>
+      {error instanceof Error &&
+        error.message.startsWith("Can't reach the Dakiya server") && (
+          <button
+            className="button button-small"
+            onClick={() => {
+              enterSampleMode();
+              navigate("/overview", { replace: true });
+              window.dispatchEvent(new Event("dakiya-session-change"));
+            }}
+          >
+            Explore with sample data
+          </button>
+        )}
     </div>
   );
 }
@@ -955,9 +1138,9 @@ function Overview() {
           title="Delivery activity"
           hint="Successful and failed attempts over the last 7 days"
           action={
-            <button className="select-chip">
+            <span className="select-chip" aria-label="Activity time range">
               Last 7 days <ChevronDown size={13} />
-            </button>
+            </span>
           }
         >
           <div className="chart-legend">
@@ -1362,6 +1545,7 @@ function Endpoints() {
   );
 }
 function EndpointCard({ endpoint }: { endpoint: Endpoint }) {
+  const navigate = useNavigate();
   const q = useQuery({
     queryKey: ["health", endpoint.id],
     queryFn: () =>
@@ -1383,7 +1567,11 @@ function EndpointCard({ endpoint }: { endpoint: Endpoint }) {
         <button
           className="icon-button"
           aria-label="More endpoint options"
-          onClick={(e) => e.preventDefault()}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            navigate(`/endpoints/${endpoint.id}`);
+          }}
         >
           <MoreHorizontal size={17} />
         </button>
@@ -1838,7 +2026,7 @@ function Deliveries() {
   const endpointId = params.get("endpoint");
   const eventId = params.get("event");
   const path = eventId
-    ? `/events/${eventId}/deliveries`
+    ? `/api/events/${eventId}/deliveries`
     : endpointId
       ? `/endpoints/${endpointId}/deliveries`
       : "/deliveries";
@@ -1901,7 +2089,37 @@ function Deliveries() {
                 <option key={s}>{s}</option>
               ))}
             </select>
-            <button className="button button-small button-ghost">
+            <button
+              className="button button-small button-ghost"
+              onClick={() => {
+                const rows = visible.map((delivery) => [
+                  delivery.id,
+                  delivery.eventType,
+                  delivery.endpointUrl ?? delivery.endpointId,
+                  delivery.status,
+                  delivery.attemptCount,
+                  delivery.createdAt,
+                ]);
+                const csv = [
+                  "delivery_id,event_type,endpoint,status,attempts,created_at",
+                  ...rows.map((row) =>
+                    row
+                      .map(
+                        (value) => `"${String(value).replaceAll('"', '""')}"`,
+                      )
+                      .join(","),
+                  ),
+                ].join("\n");
+                const url = URL.createObjectURL(
+                  new Blob([csv], { type: "text/csv;charset=utf-8" }),
+                );
+                const anchor = document.createElement("a");
+                anchor.href = url;
+                anchor.download = "dakiya-deliveries.csv";
+                anchor.click();
+                URL.revokeObjectURL(url);
+              }}
+            >
               <ArrowDownToLine size={14} /> Export
             </button>
           </div>
@@ -2788,35 +3006,29 @@ function Settings() {
   );
 }
 function ThemeSettings() {
-  const [dark, setDark] = useState(
-    document.documentElement.dataset.theme !== "light",
+  const [theme, setTheme] = useState(
+    localStorage.getItem("dakiya.theme") ?? "light",
   );
-  const update = (next: boolean) => {
-    setDark(next);
-    document.documentElement.dataset.theme = next ? "dark" : "light";
-    localStorage.setItem("dakiya.theme", next ? "dark" : "light");
+  const update = (next: string) => {
+    setTheme(next);
+    localStorage.setItem("dakiya.theme", next);
     window.dispatchEvent(
       new CustomEvent("dakiya-theme-change", { detail: next }),
     );
   };
   return (
-    <div className="theme-toggle">
-      <button
-        className={dark ? "theme-option theme-selected" : "theme-option"}
-        onClick={() => update(true)}
+    <label className="settings-theme-select">
+      Theme preference
+      <select
+        className="select"
+        aria-label="Theme preference"
+        value={theme}
+        onChange={(event) => update(event.target.value)}
       >
-        <Moon size={17} />
-        <b>Dark</b>
-        <small>Easy on the eyes</small>
-      </button>
-      <button
-        className={!dark ? "theme-option theme-selected" : "theme-option"}
-        onClick={() => update(false)}
-      >
-        <Sun size={17} />
-        <b>Light</b>
-        <small>Bright and clear</small>
-      </button>
-    </div>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+        <option value="system">System</option>
+      </select>
+    </label>
   );
 }
