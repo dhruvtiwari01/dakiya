@@ -72,7 +72,7 @@ class ReceiverSdkTest {
     }
 
     private Vector vector() throws Exception {
-        String json = Files.readString(Path.of("..", "..", "docs", "signature-test-vectors.json"));
+        String json = Files.readString(Path.of("..", "..", "docs", "api", "signature-test-vectors.json"));
         return new Vector(field(json, "secret"), field(json, "timestamp"), field(json, "body"), field(json, "signature"));
     }
 

@@ -1,12 +1,27 @@
-target/
-.env
+# Build outputs and installed dependencies
+**/target/
+**/node_modules/
+**/dist/
+**/build/
+*.tsbuildinfo
+
+# IDE and editor state
 .idea/
 .vscode/
 *.iml
-node_modules
 
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
 
-
-
-dist/
-*.tsbuildinfo
+# Logs
+*.log
+logs/

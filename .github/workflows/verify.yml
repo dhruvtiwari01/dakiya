@@ -17,7 +17,7 @@ jobs:
       - run: ./mvnw --batch-mode verify
       - name: Verify plain Java receiver SDK
         run: ./mvnw --batch-mode verify
-        working-directory: tools/receiver-sdk
+        working-directory: sdk/receiver-java
   frontend:
     runs-on: ubuntu-latest
     steps:

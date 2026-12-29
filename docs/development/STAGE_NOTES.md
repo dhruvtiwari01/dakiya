@@ -211,10 +211,10 @@
 
 ### Built
 
-- Added the independent plain Java 21 `tools/receiver-sdk` Maven project and wrapper scripts.
+- Added the independent plain Java 21 receiver SDK Maven project and wrapper scripts. It now lives at `sdk/receiver-java/`.
 - Added a result-based signature verifier for multiple rotation signatures, timestamp tolerance, and constant-time digest comparison.
 - Added an expiring in-memory idempotency interface and implementation keyed by event id.
-- Added `docs/signature-test-vectors.json` and made both backend and SDK tests read the same known vector. Added the SDK test project to the GitHub Actions workflow.
+- Added `docs/api/signature-test-vectors.json` and made both backend and SDK tests read the same known vector. Added the SDK test project to the GitHub Actions workflow.
 - The 5 SDK tests ran locally with no failures. Backend Testcontainers tests are written, NOT executed locally.
 
 ### Five key design decisions
@@ -327,3 +327,10 @@
 1. **Why is sample mode an API adapter instead of a collection of page-specific mocks?** One adapter keeps all pages on the same request path and makes the no-network boundary explicit.
 2. **Why does System theme need a separate stored value?** It distinguishes an intentional system-following preference from the light default, so the first visit never unexpectedly becomes dark.
 3. **Why preserve the original route in router state?** Users land back on the filtered or detailed page they wanted after authenticating.
+
+## Repository organization
+
+- Kept each build root with its module: `frontend/`, `backend/`, and `sdk/receiver-java/`. Shared Compose infrastructure and environment examples remain at the repository root.
+- Grouped design decisions, shared signature vectors, stage history, and runtime setup under `docs/architecture/`, `docs/api/`, `docs/development/`, and `docs/deployment/` respectively.
+- Updated the GitHub Actions SDK working directory and the backend/SDK test-vector paths. No backend application behavior or database migrations changed.
+- Local verification: frontend `npm ci`, `npm test` (8 tests), and `npm run build` completed; SDK Maven `verify` completed (5 tests). Backend Maven compiled main and test sources and ran 16 unit tests; its 5 Testcontainers integration test classes could not start because Docker is unavailable.

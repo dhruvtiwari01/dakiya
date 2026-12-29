@@ -10,8 +10,9 @@ Default passwords in local config are for development only.
 
 - `backend/` contains the Spring Boot API and worker. Flyway migrations stay in `backend/src/main/resources/db/migration` so they are versioned and packaged with the application.
 - `frontend/` contains the Vite, React, and TypeScript console.
-- `tools/receiver-sdk/` contains the plain Java receiver SDK.
-- `docs/` contains architecture decisions, signature vectors, and stage notes. `docker-compose.yml` runs local infrastructure.
+- `sdk/receiver-java/` contains the plain Java receiver SDK.
+- `docs/architecture/` contains design decisions, `docs/api/` contains shared API test vectors, `docs/development/` contains stage notes, and `docs/deployment/` documents runtime setup. `docker-compose.yml` runs local infrastructure.
+- Module-specific commands are in [`frontend/README.md`](frontend/README.md), [`backend/README.md`](backend/README.md), and [`sdk/receiver-java/README.md`](sdk/receiver-java/README.md).
 
 ## Stage 1 local setup
 
@@ -74,8 +75,8 @@ The API profile is active by default. From `backend/`, start a worker-only proce
 
 ## Stage 5D — done
 
-- Added the plain Java 21 receiver SDK under `tools/receiver-sdk`. It verifies current and overlapping signatures, enforces timestamp tolerance, and includes an expiring in-memory event idempotency store.
-- Backend and SDK signing tests read the shared known HMAC vector from `docs/signature-test-vectors.json`.
+- Added the plain Java 21 receiver SDK under `sdk/receiver-java/`. It verifies current and overlapping signatures, enforces timestamp tolerance, and includes an expiring in-memory event idempotency store.
+- Backend and SDK signing tests read the shared known HMAC vector from `docs/api/signature-test-vectors.json`.
 - The GitHub Actions workflow verifies both Maven projects. The SDK's 5 tests ran locally with no failures; the backend Testcontainers suite was verified in the combined CI run below.
 
 The combined Stage 5 GitHub Actions run `51955531855` executed 41 backend tests and 5 SDK tests with no failures, errors, or skips. Backend Testcontainers tests were not executed locally.
@@ -108,6 +109,8 @@ cd frontend
 npm ci
 npm run dev
 ```
+
+Create a production frontend bundle with `npm run build` from `frontend/`. Run the SDK independently with `cd sdk/receiver-java` followed by `./mvnw verify` (Windows: `mvnw.cmd verify`).
 
 For local development, Vite proxies `/api` and `/inbox` to `http://localhost:8080` by default. Copy `frontend/.env.example` to `frontend/.env.local` and set `VITE_API_PROXY_TARGET` to change that target, or set `VITE_API_BASE_URL` when the browser should call a different API origin directly. The default backend CORS allowlist includes `http://localhost:5173`; production uses only `DAKIYA_ALLOWED_ORIGINS`.
 

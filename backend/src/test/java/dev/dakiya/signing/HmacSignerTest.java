@@ -39,7 +39,7 @@ class HmacSignerTest {
 
     @Test
     void backendUsesThePublishedReceiverSdkVector() throws Exception {
-        var vector = new ObjectMapper().readTree(Files.readString(Path.of("..", "docs", "signature-test-vectors.json")))
+        var vector = new ObjectMapper().readTree(Files.readString(Path.of("..", "docs", "api", "signature-test-vectors.json")))
                 .get("vectors").get(0);
         byte[] secret = vector.get("secret").asText().getBytes(StandardCharsets.UTF_8);
         String timestamp = vector.get("timestamp").asText();

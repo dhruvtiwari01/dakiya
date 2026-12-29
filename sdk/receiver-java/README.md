@@ -22,4 +22,4 @@ return process(rawRequestBody);
 
 Create `InMemoryIdempotencyStore` with an expiry suitable for the receiver. It is process-local and loses its entries on restart; use a durable application store when duplicate protection must survive restarts or span several receiver instances.
 
-Build and run tests with `./mvnw verify` (Windows: `mvnw.cmd verify`). The known HMAC vector shared with the backend is in `../../docs/signature-test-vectors.json`.
+Build and run tests with `./mvnw verify` (Windows: `mvnw.cmd verify`). The known HMAC vector shared with the backend is in `../../docs/api/signature-test-vectors.json`.
